@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-11-17-place-corner-right"
+Session.Build = "2026-11-17-place-corner-right-spike"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -709,6 +709,7 @@ local Clear = {
     Learned = {},             -- id tile yang terbukti jadi lantai (karakter berdiri di atasnya)
     Dbg = "-",                -- DEBUG: info A* terakhir
     Running = false,
+    SpikeMode = false,        -- mode death spike: pecah satu baris sampai habis dulu, baru naik (bawah→atas)
     IncludeBg = true,         -- ikut pecah background
     UseBlock = true,          -- taruh block kalau tidak ada pijakan
     ScaffoldId = nil,         -- block yang dipakai untuk pijakan
@@ -1891,7 +1892,7 @@ Config.add("RouteDrop", RouteDrop, { "TargetId", "PlatformId", "DropX", "DropY",
 if (Config.Data.Version == nil or Config.Data.Version == 1) and State.AfterBreakMs == 300 then
     State.AfterBreakMs = 250
 end
-Config.add("Clear", Clear, { "UseBlock", "ScaffoldId", "Collect", "Sweep", "HitMs", "MoveSpeed", "Batch" })
+Config.add("Clear", Clear, { "UseBlock", "ScaffoldId", "Collect", "Sweep", "HitMs", "MoveSpeed", "Batch", "SpikeMode" })
 Config.add("Farmer", Farmer, {
     "Harvest", "Plant", "Collect", "UseBlock", "ScaffoldId", "HarvestMs", "PlantMs", "SeedId", "Focus", "Tractor",
     "GroundFilter", "PlantDirt", "PlantWood", "PlantRespawn",
@@ -5464,11 +5465,19 @@ local function clearBandStep(w, s)
             releaseInput()
             if not Clear.Running or not alive() then return true end
         end
+        if prev and Clear.SpikeMode then
+            -- death spike: pastikan SATU BARIS benar-benar habis (cek ulang setelah jeda) sebelum naik
+            task.wait(0.35)
+            if #bandRowTargets(w, prev.row, true) > 0 then
+                Clear.Status = ("Mode spike: baris %d belum bersih, ulangi"):format(prev.row)
+                return true
+            end
+        end
         local newRow
         for Y = (prev and prev.row - 1 or H - 1), 0, -1 do
             if #bandRowTargets(w, Y, true) > 0 and not (Clear.BandGave and Clear.BandGave[Y]) then newRow = Y break end
         end
-        if not newRow and prev then
+        if not newRow and prev and not Clear.SpikeMode then
             for Y = H - 1, prev.row, -1 do
                 if #bandRowTargets(w, Y, true) > 0 and not (Clear.BandGave and Clear.BandGave[Y]) then newRow = Y break end
             end
@@ -5498,7 +5507,8 @@ local function clearBandStep(w, s)
         -- sisa hanya tile yang sedang di-skip: tunggu, jangan naik dulu
         task.wait(0.5)
         Clear.BandStall = (Clear.BandStall or 0) + 1
-        if Clear.BandStall >= 40 then Clear.BandStall = 0; Clear.BandGave = Clear.BandGave or {}; Clear.BandGave[Y] = true end
+        if Clear.BandStall >= 40 and Clear.SpikeMode then Clear.BandStall = 0; Clear.Skip = {}; for k in pairs(BadEdge) do BadEdge[k] = nil end;
+        elseif Clear.BandStall >= 40 then Clear.BandStall = 0; Clear.BandGave = Clear.BandGave or {}; Clear.BandGave[Y] = true end
         return true
     end
     table.sort(rem, function(a, b) return a.x * dir < b.x * dir end)
@@ -5541,7 +5551,14 @@ local function clearBandStep(w, s)
     end
     -- tidak ada posisi berdiri yang bisa dicapai: tunggu & coba lagi, JANGAN naik sebelum pita habis
     Clear.BandStall = (Clear.BandStall or 0) + 1
-    if Clear.BandStall >= 8 then
+    if Clear.BandStall >= 8 and Clear.SpikeMode then
+        -- spike: JANGAN tinggalkan baris; reset catatan skip lalu coba lagi
+        Clear.BandStall = 0
+        Clear.Skip = {}; for k in pairs(BadEdge) do BadEdge[k] = nil end;
+        Clear.Dbg = ("pita y=%d spike: reset & coba lagi"):format(Y)
+        task.wait(1)
+        return true
+    elseif Clear.BandStall >= 8 then
         Clear.BandStall = 0
         Clear.BandGave = Clear.BandGave or {}
         Clear.BandGave[Y] = true
@@ -11024,6 +11041,17 @@ do (function()
             Callback = function(on)
                 State.WorldBreakCollect = on
                 Drops.seen = nil
+                if Session.Ready then Config.save(true) end
+            end,
+        })
+    end)
+    safe(function()
+        UI.WorldBreakSpike = controls:Toggle({
+            Title = "Mode death spike (bawah → atas)",
+            Desc = "Pecah dari baris paling bawah ke atas. Satu baris harus habis total (dicek ulang) sebelum naik/lompat ke baris berikutnya; tidak pernah melewati baris yang belum bersih.",
+            Value = Clear.SpikeMode == true,
+            Callback = function(on)
+                Clear.SpikeMode = on and true or false
                 if Session.Ready then Config.save(true) end
             end,
         })
