@@ -3861,7 +3861,7 @@ end
 local function scaffoldId()
     local id, use
     if Clear.Running then
-        id, use = Clear.ScaffoldId, Clear.UseBlock and not Clear.TargetId
+        id, use = Clear.ScaffoldId, Clear.UseBlock and (not Clear.TargetId or Clear.SpikeMode)
     elseif Farmer.Running then
         id, use = Farmer.ScaffoldId, Farmer.UseBlock
     end -- Bangun Lahan tidak pakai pijakan (jalan di atas baris yang sedang dibangun)
@@ -5510,8 +5510,10 @@ local function clearBandStep(w, s)
     -- 2) pecahkan yang terjangkau (hanya pita ini; pita lain dibiarkan)
     -- WAJIB sudah berdiri di tingkat yang benar (badan di baris Y-2) sebelum memukul;
     -- kalau belum, naik/turun dulu, jangan memukul pita dari tingkat yang salah.
+    -- mode spike: berdiri DI BAWAH baris (badan di Y+2, kepala di Y+1 => tidak menyentuh duri) dan pukul ke atas
+    local standRow = Clear.SpikeMode and (Y + 2) or (Y - 2)
     local _, curRow = startNode(s)
-    local list = (curRow == Y - 2) and bandInReach(s, Y, dir) or {}
+    local list = (curRow == standRow) and bandInReach(s, Y, dir) or {}
     if #list > 0 then
         Clear.BandStall = 0
         clearBreakList(list, s)
@@ -5544,8 +5546,8 @@ local function clearBandStep(w, s)
     local sx, sy = startNode(s)
     local R = punchReach() - 0.08
     -- berdiri di platform DI ATAS pita (baris Y-2); cadangan: di platform pita itu sendiri (baris Y)
-    for _, standRow in ipairs({ Y - 2 }) do
-        if standRow >= 0 then
+    for _, standRow in ipairs({ standRow }) do
+        if standRow >= 0 and standRow < H then
             for _, cxm in ipairs({ mid, mid - dir, mid + dir, mid - 2 * dir }) do
                 local fake = { x = cxm + 0.5, y = standRow + 0.975 }
                 local n = 0
@@ -5554,7 +5556,7 @@ local function clearBandStep(w, s)
                 end
                 if n > 0 and not (sx == cxm and sy == standRow) then
                     local goal = { [standRow * W + cxm] = true }
-                    local path = astar(sx, sy, goal, cxm, standRow, 0.5, false)
+                    local path = astar(sx, sy, goal, cxm, standRow, 0.5, Clear.SpikeMode and scaffoldId() ~= nil or false)
                     if path and #path > 0 then
                         Clear.Dbg = ("pita y=%d arah=%d: berdiri (%d,%d) kena=%d"):format(Y, dir, cxm, standRow, n)
                         Clear.Status = ("Ke (%d,%d) untuk pecah %d tile"):format(cxm, standRow, n)
@@ -11063,8 +11065,8 @@ do (function()
     end)
     safe(function()
         UI.WorldBreakSpike = controls:Toggle({
-            Title = "Mode death spike (bawah → atas)",
-            Desc = "Pecah dari baris paling bawah ke atas. Satu baris harus habis total (dicek ulang) sebelum naik/lompat ke baris berikutnya; tidak pernah melewati baris yang belum bersih.",
+            Title = "Mode death spike (player di bawah, pukul ke atas)",
+            Desc = "Player berdiri DI BAWAH baris duri dan memukul ke atas, dari baris paling bawah naik ke atas. Satu baris harus habis total (dicek ulang) sebelum naik. Isi \"Block pijakan\" agar bisa naik dengan pillar.",
             Value = Clear.SpikeMode == true,
             Callback = function(on)
                 Clear.SpikeMode = on and true or false
