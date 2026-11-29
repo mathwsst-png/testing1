@@ -5449,6 +5449,23 @@ local function bandInReach(s, Y, dir)
     return list
 end
 
+-- Mode spike: reset catatan skip dan coba lagi; setelah 3 kali gagal baris dilewati
+-- (supaya tidak macet selamanya di baris yang memang tak terjangkau, mis. baris dasar world).
+local function spikeRetry(Y)
+    Clear.SpikeTry = Clear.SpikeTry or {}
+    Clear.SpikeTry[Y] = (Clear.SpikeTry[Y] or 0) + 1
+    if Clear.SpikeTry[Y] >= 3 then
+        Clear.SpikeTry[Y] = 0
+        Clear.BandGave = Clear.BandGave or {}
+        Clear.BandGave[Y] = true
+        Clear.Dbg = ("pita y=%d spike: tak terjangkau, dilewati"):format(Y)
+        return
+    end
+    table.clear(Clear.Skip)
+    for k in pairs(BadEdge) do BadEdge[k] = nil end
+    Clear.Dbg = ("pita y=%d spike: reset & coba lagi (%d/3)"):format(Y, Clear.SpikeTry[Y])
+end
+
 -- Satu langkah. true = ada yang dikerjakan, false = tidak ada pita tersisa.
 local function clearBandStep(w, s)
     local W, H = w.w, w.h
@@ -5507,7 +5524,7 @@ local function clearBandStep(w, s)
         -- sisa hanya tile yang sedang di-skip: tunggu, jangan naik dulu
         task.wait(0.5)
         Clear.BandStall = (Clear.BandStall or 0) + 1
-        if Clear.BandStall >= 40 and Clear.SpikeMode then Clear.BandStall = 0; Clear.Skip = {}; for k in pairs(BadEdge) do BadEdge[k] = nil end;
+        if Clear.BandStall >= 40 and Clear.SpikeMode then Clear.BandStall = 0; spikeRetry(Y)
         elseif Clear.BandStall >= 40 then Clear.BandStall = 0; Clear.BandGave = Clear.BandGave or {}; Clear.BandGave[Y] = true end
         return true
     end
@@ -5554,8 +5571,7 @@ local function clearBandStep(w, s)
     if Clear.BandStall >= 8 and Clear.SpikeMode then
         -- spike: JANGAN tinggalkan baris; reset catatan skip lalu coba lagi
         Clear.BandStall = 0
-        Clear.Skip = {}; for k in pairs(BadEdge) do BadEdge[k] = nil end;
-        Clear.Dbg = ("pita y=%d spike: reset & coba lagi"):format(Y)
+        spikeRetry(Y)
         task.wait(1)
         return true
     elseif Clear.BandStall >= 8 then
