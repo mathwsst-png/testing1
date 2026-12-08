@@ -3435,6 +3435,72 @@ if MenuModOk and type(MenuModule) == "table" and type(rawget(MenuModule, "isDown
     MenuModule.isDown = isDownWrapper
 end
 
+Session.IsDownLog = {}
+function Session.bindIsDown()
+    if OrigIsDown then return true end
+    local log = {}
+    Session.IsDownLog = log
+    local function note(t) log[#log + 1] = t end
+    local obj, why = Session.findModule("WorldMenu", PlayerGui:FindFirstChild("GameGui"))
+    note("modul: " .. (obj and obj:GetFullName() or ("tidak ada" .. (why and (" / " .. tostring(why)) or ""))))
+    if obj then
+        local ok, mod = pcall(require, obj)
+        note("require ok=" .. tostring(ok) .. " tipe=" .. type(mod))
+        if ok and type(mod) == "table" then
+            note("mod.isDown = " .. type(mod.isDown))
+            if type(mod.isDown) == "function" then
+                MenuModOk, MenuModule = true, mod
+                OrigIsDown = mod.isDown
+                mod.isDown = isDownWrapper
+                note("OK lewat field modul")
+                return true
+            end
+            local keys = {}
+            for k, v in pairs(mod) do keys[#keys + 1] = tostring(k) .. ":" .. type(v) end
+            table.sort(keys)
+            note("isi modul: " .. table.concat(keys, ", "):sub(1, 700))
+        end
+    end
+    if type(getgc) == "function" and type(hookfunction) == "function" then
+        local okg, objs = pcall(getgc, true)
+        if okg and type(objs) == "table" then
+            local found, n = {}, 0
+            for _, f in pairs(objs) do
+                n += 1
+                if n % 3000 == 0 then task.wait() end
+                if type(f) == "function" and f ~= isDownWrapper and #found < 6 then
+                    local okn, name = pcall(function() return debug.info(f, "n") end)
+                    if okn and name == "isDown" then
+                        local oks, src = pcall(function() return debug.info(f, "s") end)
+                        src = oks and tostring(src) or "?"
+                        local mine = src:find("n4th", 1, true)
+                        if isexecutorclosure then
+                            local oke, ex = pcall(isexecutorclosure, f)
+                            if oke and ex then mine = true end
+                        end
+                        if not mine then found[#found + 1] = { f = f, src = src } end
+                    end
+                end
+            end
+            note("kandidat isDown via GC: " .. #found)
+            for i, c in ipairs(found) do note(("  #%d src=%s"):format(i, c.src)) end
+            if #found == 1 then
+                local okh, orig = pcall(hookfunction, found[1].f, isDownWrapper)
+                if okh and type(orig) == "function" then
+                    OrigIsDown = orig
+                    Session.IsDownHooked = found[1].f
+                    note("OK lewat hookfunction")
+                    return true
+                end
+                note("hookfunction gagal: " .. tostring(orig))
+            end
+        end
+    else
+        note("getgc/hookfunction tidak tersedia di executor")
+    end
+    return false
+end
+
 -- Pasang walkspeed & fly tiap frame (game bisa menimpanya)
 table.insert(Connections, RunService.Heartbeat:Connect(function()
     local w = Refs.World
@@ -13672,6 +13738,9 @@ function Session.diagnose()
     add("ItemDB hilang saat start: " .. tostring(Session.ItemDBMissing == true))
     add("Validasi sumber ItemDB: " .. tostring(Session.isRealItemDB and Session.isRealItemDB(Session.ItemDBSource) or false))
     add("Referensi: " .. refsText())
+    add("OrigIsDown: " .. type(OrigIsDown) .. " | MenuModule: " .. type(MenuModule) .. " | Refs.Menu: " .. type(Refs.Menu))
+    pcall(Session.bindIsDown)
+    for _, l in ipairs(Session.IsDownLog or {}) do add("  isDown: " .. l) end
     local src = Session.ItemDBSource
     if type(src) == "table" then
         local n, withHits, noHits, samples = 0, 0, 0, {}
@@ -14150,21 +14219,14 @@ task.spawn(function()
         task.spawn(function()
             for _ = 1, 10 do
                 if not alive() or OrigIsDown then return end
-                task.wait(2)
-                local obj = Session.findModule("WorldMenu", PlayerGui:FindFirstChild("GameGui"))
-                if obj then
-                    local ok, mod = pcall(require, obj)
-                    if ok and type(mod) == "table" and type(rawget(mod, "isDown")) == "function" then
-                        MenuModOk, MenuModule = true, mod
-                        OrigIsDown = rawget(mod, "isDown")
-                        mod.isDown = isDownWrapper
-                        print("[n4th] WorldMenu.isDown terpasang (retry)")
-                        return
-                    end
+                if pcall(Session.bindIsDown) and OrigIsDown then
+                    print("[n4th] isDown terpasang (retry)")
+                    return
                 end
+                task.wait(2)
             end
             if alive() and not OrigIsDown then
-                warn("[n4th] WorldMenu.isDown tetap tidak ketemu: Clear/Farmer/Pabrik/Lahan tidak bisa jalan.")
+                warn("[n4th] isDown tetap tidak ketemu. Jalankan Diagnosa dan kirim hasilnya.")
             end
         end)
     end
@@ -14254,6 +14316,9 @@ Session.Cleanup = function()
     pcall(unhookJammer)
     if OrigIsDown and MenuModOk and rawget(MenuModule, "isDown") == isDownWrapper then
         MenuModule.isDown = OrigIsDown
+    end
+    if Session.IsDownHooked and OrigIsDown then
+        pcall(hookfunction, Session.IsDownHooked, OrigIsDown)
     end
     if Refs.World then
         if Misc.Ghost then pcall(function() Refs.World.ghost = false end) end
