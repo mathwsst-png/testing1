@@ -11532,13 +11532,20 @@ do
             Value = false,
             Callback = function(on)
                 if on then
+                    -- Bersihkan sisa hook lama sebelum mulai sesi rekaman baru.
+                    if Session.BoxRecStop then pcall(Session.BoxRecStop) end
+
                     local ok, err = recStart()
                     if not ok then
+                        -- Jika pemasangan hook gagal di tengah jalan, pulihkan yang sempat terpasang.
+                        if Session.BoxRecStop then pcall(Session.BoxRecStop) end
                         notify("Rekam", tostring(err), 4)
                         UI.later("recOff", function() UI.BoxRecToggle:Set(false) end)
                         return
                     end
-                    table.clear(Rec.Log); table.clear(Rec.Count)
+
+                    table.clear(Rec.Log)
+                    table.clear(Rec.Count)
                     local names = {}
                     pcall(function()
                         for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
@@ -11550,8 +11557,19 @@ do
                     table.sort(names)
                     Rec.Log[1] = "REMOTE TERSEDIA: " .. table.concat(names, ", ")
                     Rec.Log[2] = ("hook: fire=%s ncall=%s fn=%d"):format(tostring(Rec.Hooks.fire ~= nil), tostring(Rec.Hooks.nc ~= nil), #(Rec.Wrapped or {}))
+                    Rec.On = true
+                else
+                    -- Penting: toggle OFF harus melepas semua hook dan wrapper,
+                    -- bukan hanya menghentikan pencatatan.
+                    if Session.BoxRecStop then
+                        local stopped, stopErr = pcall(Session.BoxRecStop)
+                        if not stopped then
+                            warn("[n4th] Gagal memulihkan recorder: " .. tostring(stopErr))
+                        end
+                    else
+                        Rec.On = false
+                    end
                 end
-                Rec.On = on and true or false
             end,
         })
     end)
