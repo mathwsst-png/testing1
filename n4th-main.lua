@@ -11283,6 +11283,186 @@ do (function()
     end)
 end)() end
 
+-- ===== TAB: AUTO BOX (Display / Donation Box) =====
+-- Pilih satu item di backpack (seed / block / bg apa saja). Begitu jumlahnya mencapai 200,
+-- langsung di-drop di posisi karakter. Berdiri di dekat Display Box: item yang di-drop masuk ke box.
+Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0 }
+do
+    local BoxDrop = Session.BoxDrop
+    local NONE = "(belum dipilih)"
+
+    local function boxLabels()
+        local out, selectedLabel = {}, NONE
+        local seen = {}
+        if Refs.Inv then
+            for _, slot in ipairs(Refs.Inv.slots) do
+                local id = slot.id
+                if type(id) == "number" and (slot.n or 0) > 0 and not seen[id] then
+                    seen[id] = true
+                    local it = ItemDB[id]
+                    local kind = it and it.kind == "seed" and "Seed" or "Block/BG"
+                    local label = string.format("%s [%d] - %s - %d", itemName(id), id, kind, invCount(id))
+                    out[#out + 1] = { id = id, label = label }
+                end
+            end
+        end
+        table.sort(out, function(a, b) return a.id < b.id end)
+        local labels = { NONE }
+        for _, o in ipairs(out) do
+            labels[#labels + 1] = o.label
+            if o.id == BoxDrop.Item then selectedLabel = o.label end
+        end
+        return labels, selectedLabel
+    end
+
+    local function idFromLabel(label)
+        if type(label) == "table" then label = label[1] end
+        return tonumber(tostring(label or ""):match("%[(%d+)%]"))
+    end
+
+    local function startError()
+        if not BoxDrop.Item then return "Pilih item dulu" end
+        if not Refs.World or not Refs.Inv or not playerState() then return "Masuk world dan hubungkan referensi game dulu" end
+        if not Refs.Hud or type(rawget(Refs.Hud, "onDrop")) ~= "function" then return "Fungsi drop game belum ketemu" end
+        return nil
+    end
+
+    local function dropToBox()
+        BoxDrop.Busy = true
+        local id = BoxDrop.Item
+        local refWorld = Refs.World
+        local function live() return alive() and BoxDrop.On and Refs.World == refWorld end
+        local failure
+        local ok, err = pcall(function()
+            local s = playerState()
+            if not s or s.dead then failure = "Karakter belum siap" return end
+            BoxDrop.Status = "Memasukkan " .. itemName(id) .. " x200 ke box"
+            local got, reason = dropItems(id, 200, live, false)
+            BoxDrop.Total += got
+            if reason then failure = reason end
+        end)
+        if not ok then failure = tostring(err) end
+        BoxDrop.Busy = false
+        BoxDrop.NextTry = os.clock() + (failure and 2 or 0.5)
+        BoxDrop.Status = failure and ("Gagal: " .. failure)
+            or (BoxDrop.On and "Menunggu item mencapai 200" or "Mati")
+        if failure and os.clock() - (BoxDrop.NotifyAt or 0) > 30 then
+            BoxDrop.NotifyAt = os.clock()
+            notify("Auto Box", "Gagal: " .. failure .. ". Pastikan berdiri di dekat Display Box.", 4)
+        end
+    end
+
+    local tab = makeTab("Auto Box", "package-plus", "farm")
+    safe(function() UI.BoxStatus = tab:Paragraph({ Title = "Status", Desc = "-" }) end)
+    local controls = box(tab, "Kontrol", true)
+
+    safe(function()
+        UI.BoxToggle = controls:Toggle({
+            Title = "Auto masuk Display Box",
+            Desc = "Item terpilih yang mencapai 200 langsung di-drop di posisi karakter. Berdiri di dekat Display Box (donation box) supaya item masuk ke dalamnya.",
+            Value = false,
+            Callback = function(on)
+                if on then
+                    local reason = startError()
+                    if reason then
+                        BoxDrop.On = false
+                        notify("Auto Box", reason, 4)
+                        UI.later("boxOff", function() UI.BoxToggle:Set(false) end)
+                        return
+                    end
+                end
+                BoxDrop.On = on and true or false
+                BoxDrop.NextTry = 0
+                BoxDrop.Status = on and "Menunggu item mencapai 200" or "Mati"
+            end,
+        })
+    end)
+
+    local lastSig
+    local refreshing = false
+    UI.BoxRefresh = function(force)
+        if not UI.BoxItem then return end
+        if not force and not UI.tabVisible("Auto Box") then return end
+        local labels, selected = boxLabels()
+        local signature = table.concat(labels, "|") .. "/" .. selected
+        if not force and signature == lastSig then return end
+        local ok = UI.exec(function()
+            refreshing = true
+            local done, e = pcall(function()
+                UI.BoxItem:Refresh(labels)
+                UI.BoxItem:Select(selected)
+            end)
+            refreshing = false
+            if not done then error(e, 0) end
+        end)
+        if ok then lastSig = signature end
+    end
+
+    safe(function()
+        local labels, selected = boxLabels()
+        UI.BoxItem = controls:Dropdown({
+            Title = "Item yang dimasukkan",
+            Desc = "Seed, block, atau background apa saja yang ada di backpack (angka terakhir = jumlah sekarang).",
+            Values = labels,
+            Value = selected,
+            Callback = function(option)
+                if refreshing then return end
+                local id = idFromLabel(option)
+                if id == BoxDrop.Item then return end
+                BoxDrop.Item = id
+                UI.later("boxRefresh", function() UI.BoxRefresh(true) end)
+            end,
+        })
+    end)
+
+    safe(function()
+        controls:Button({
+            Title = "Refresh daftar backpack",
+            Callback = function() UI.later("boxRefresh", function() UI.BoxRefresh(true) end) end,
+        })
+    end)
+
+    -- Loop utama: cek terus selama toggle aktif
+    task.spawn(function()
+        while alive() do
+            task.wait(0.25)
+            if Session.Ready and BoxDrop.On and not BoxDrop.Busy and not AutoDrop.Busy
+                and Guard.Mode == "idle" and not Pabrik.Traveling and os.clock() >= BoxDrop.NextTry then
+                local ok, err = pcall(function()
+                    local reason = startError()
+                    if reason then BoxDrop.Status = reason return end
+                    if invCount(BoxDrop.Item) >= 200 then
+                        dropToBox()
+                    else
+                        BoxDrop.Status = "Menunggu item mencapai 200"
+                    end
+                end)
+                if not ok then
+                    BoxDrop.Status = tostring(err)
+                    BoxDrop.NextTry = os.clock() + 5
+                    warn("[n4th] Auto Box: " .. tostring(err))
+                end
+            end
+        end
+    end)
+
+    task.spawn(function()
+        while alive() do
+            local text = table.concat({
+                I18N.T(BoxDrop.Status),
+                "Item: " .. (BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/200") or "belum dipilih"),
+                ("Total dimasukkan: %d"):format(BoxDrop.Total),
+            }, "\n")
+            if UI.BoxStatus and text ~= BoxDrop.Shown then
+                BoxDrop.Shown = text
+                UI.later("boxStatus", function() UI.BoxStatus:SetDesc(text) end)
+            end
+            if UI.BoxRefresh then pcall(UI.BoxRefresh, false) end
+            task.wait(0.5)
+        end
+    end)
+end
+
 -- ===== TAB: CLEAR WORLD =====
 local ClearTab = makeTab("Clear World", "eraser", "farm")
 
@@ -11763,6 +11943,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
     local function anyRunning()
         return State.Running or Clear.Running or Farmer.Running
             or Pabrik.Running or Build.Running or AutoDrop.On or AutoDrop.Busy
+            or (Session.BoxDrop and (Session.BoxDrop.On or Session.BoxDrop.Busy))
     end
 
     -- Catat aktivitas yang sedang jalan (untuk dilanjutkan nanti)
@@ -14294,6 +14475,7 @@ end)
 ---------------------------------------------------------------------
 Session.Cleanup = function()
     AutoDrop.On, AutoDrop.Cancelled = false, true
+    if Session.BoxDrop then Session.BoxDrop.On = false end
     State.Running = false
     Clear.Running = false
     Farmer.Running = false
