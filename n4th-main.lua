@@ -11496,10 +11496,23 @@ do
                 Rec.Hooks.nc = { fn = nil, old = oldNc, meta = true }
             end)
         end
-        -- Jangan membungkus Hud / World / Inv / Menu saat merekam.
-        -- Mengganti fungsi internal seperti World.wrenchTile dapat mengganggu
-        -- alur klik/interaksi Donation Box. Perekaman remote di atas tetap aktif.
-        Rec.Wrapped = {}
+        -- bungkus fungsi client game (Hud / World / Inv / Menu) supaya kelihatan fungsi mana yang dipanggil
+        Rec.Wrapped = Rec.Wrapped or {}
+        for tname, t in pairs({ Hud = Refs.Hud, World = Refs.World, Inv = Refs.Inv, Menu = Refs.Menu }) do
+            if type(t) == "table" then
+                for k, f in pairs(t) do
+                    if type(k) == "string" and type(f) == "function" then
+                        local okr = pcall(function()
+                            rawset(t, k, function(...)
+                                pcall(record, "Fn", { GetFullName = function() return tname .. "." .. k end }, ...)
+                                return f(...)
+                            end)
+                        end)
+                        if okr then Rec.Wrapped[#Rec.Wrapped + 1] = { t = t, k = k, f = f } end
+                    end
+                end
+            end
+        end
         return true
     end
     Session.BoxRecStop = function()
@@ -11515,24 +11528,17 @@ do
     safe(function()
         controls:Toggle({
             Title = "Rekam aksi Donation Box",
-            Desc = "Nyalakan, lalu klik Donation Box dan donasi 1 item (wrench box > Give Gift > pilih item > konfirmasi). Recorder hanya memantau remote, tanpa mengganti fungsi klik game. Setelah itu tekan Salin log.",
+            Desc = "Nyalakan, lalu donasi 1 item secara manual (wrench box > Give Gift > pilih item > konfirmasi). Setelah itu tekan Salin log dan kirim ke saya.",
             Value = false,
             Callback = function(on)
                 if on then
-                    -- Bersihkan sisa hook lama sebelum mulai sesi rekaman baru.
-                    if Session.BoxRecStop then pcall(Session.BoxRecStop) end
-
                     local ok, err = recStart()
                     if not ok then
-                        -- Jika pemasangan hook gagal di tengah jalan, pulihkan yang sempat terpasang.
-                        if Session.BoxRecStop then pcall(Session.BoxRecStop) end
                         notify("Rekam", tostring(err), 4)
                         UI.later("recOff", function() UI.BoxRecToggle:Set(false) end)
                         return
                     end
-
-                    table.clear(Rec.Log)
-                    table.clear(Rec.Count)
+                    table.clear(Rec.Log); table.clear(Rec.Count)
                     local names = {}
                     pcall(function()
                         for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
@@ -11544,19 +11550,8 @@ do
                     table.sort(names)
                     Rec.Log[1] = "REMOTE TERSEDIA: " .. table.concat(names, ", ")
                     Rec.Log[2] = ("hook: fire=%s ncall=%s fn=%d"):format(tostring(Rec.Hooks.fire ~= nil), tostring(Rec.Hooks.nc ~= nil), #(Rec.Wrapped or {}))
-                    Rec.On = true
-                else
-                    -- Penting: toggle OFF harus melepas semua hook dan wrapper,
-                    -- bukan hanya menghentikan pencatatan.
-                    if Session.BoxRecStop then
-                        local stopped, stopErr = pcall(Session.BoxRecStop)
-                        if not stopped then
-                            warn("[n4th] Gagal memulihkan recorder: " .. tostring(stopErr))
-                        end
-                    else
-                        Rec.On = false
-                    end
                 end
+                Rec.On = on and true or false
             end,
         })
     end)
