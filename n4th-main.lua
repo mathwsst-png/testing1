@@ -11496,23 +11496,10 @@ do
                 Rec.Hooks.nc = { fn = nil, old = oldNc, meta = true }
             end)
         end
-        -- bungkus fungsi client game (Hud / World / Inv / Menu) supaya kelihatan fungsi mana yang dipanggil
-        Rec.Wrapped = Rec.Wrapped or {}
-        for tname, t in pairs({ Hud = Refs.Hud, World = Refs.World, Inv = Refs.Inv, Menu = Refs.Menu }) do
-            if type(t) == "table" then
-                for k, f in pairs(t) do
-                    if type(k) == "string" and type(f) == "function" then
-                        local okr = pcall(function()
-                            rawset(t, k, function(...)
-                                pcall(record, "Fn", { GetFullName = function() return tname .. "." .. k end }, ...)
-                                return f(...)
-                            end)
-                        end)
-                        if okr then Rec.Wrapped[#Rec.Wrapped + 1] = { t = t, k = k, f = f } end
-                    end
-                end
-            end
-        end
+        -- Jangan membungkus Hud / World / Inv / Menu saat merekam.
+        -- Mengganti fungsi internal seperti World.wrenchTile dapat mengganggu
+        -- alur klik/interaksi Donation Box. Perekaman remote di atas tetap aktif.
+        Rec.Wrapped = {}
         return true
     end
     Session.BoxRecStop = function()
@@ -11528,7 +11515,7 @@ do
     safe(function()
         controls:Toggle({
             Title = "Rekam aksi Donation Box",
-            Desc = "Nyalakan, lalu donasi 1 item secara manual (wrench box > Give Gift > pilih item > konfirmasi). Setelah itu tekan Salin log dan kirim ke saya.",
+            Desc = "Nyalakan, lalu klik Donation Box dan donasi 1 item (wrench box > Give Gift > pilih item > konfirmasi). Recorder hanya memantau remote, tanpa mengganti fungsi klik game. Setelah itu tekan Salin log.",
             Value = false,
             Callback = function(on)
                 if on then
