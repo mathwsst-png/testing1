@@ -11453,7 +11453,7 @@ do
         local parts = {}
         for i = 1, args.n do parts[i] = fmt(args[i]) end
         Rec.Log[#Rec.Log + 1] = ("%s %s(%s)"):format(kind, name:gsub("^ReplicatedStorage%.", ""), table.concat(parts, ", "))
-        while #Rec.Log > 150 do table.remove(Rec.Log, 1) end
+        while #Rec.Log > 150 do table.remove(Rec.Log, 3) end
     end
     local function recStart()
         if Rec.Hooks.fire then return true end
@@ -11472,11 +11472,57 @@ do
             return oldInv(self, ...)
         end))
         Rec.Hooks.fire, Rec.Hooks.inv = { fn = fireFn, old = oldFire }, { fn = invFn, old = oldInv }
+        -- RemoteEvent tanpa-jaminan-urutan
+        pcall(function()
+            local uFn = Instance.new("UnreliableRemoteEvent").FireServer
+            local oldU
+            oldU = hookfunction(uFn, wrap(function(self, ...)
+                pcall(record, "UFire", self, ...)
+                return oldU(self, ...)
+            end))
+            Rec.Hooks.ufire = { fn = uFn, old = oldU }
+        end)
+        -- game yang menyimpan FireServer lebih dulu: tangkap lewat __namecall juga
+        if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+            pcall(function()
+                local oldNc
+                oldNc = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+                    local m = getnamecallmethod()
+                    if Rec.On and (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
+                        pcall(record, "NC-" .. m, self, ...)
+                    end
+                    return oldNc(self, ...)
+                end))
+                Rec.Hooks.nc = { fn = nil, old = oldNc, meta = true }
+            end)
+        end
+        -- bungkus fungsi client game (Hud / World / Inv / Menu) supaya kelihatan fungsi mana yang dipanggil
+        Rec.Wrapped = Rec.Wrapped or {}
+        for tname, t in pairs({ Hud = Refs.Hud, World = Refs.World, Inv = Refs.Inv, Menu = Refs.Menu }) do
+            if type(t) == "table" then
+                for k, f in pairs(t) do
+                    if type(k) == "string" and type(f) == "function" then
+                        local okr = pcall(function()
+                            rawset(t, k, function(...)
+                                pcall(record, "Fn", { GetFullName = function() return tname .. "." .. k end }, ...)
+                                return f(...)
+                            end)
+                        end)
+                        if okr then Rec.Wrapped[#Rec.Wrapped + 1] = { t = t, k = k, f = f } end
+                    end
+                end
+            end
+        end
         return true
     end
     Session.BoxRecStop = function()
         Rec.On = false
-        for _, h in pairs(Rec.Hooks) do pcall(hookfunction, h.fn, h.old) end
+        for _, h in pairs(Rec.Hooks) do
+            if h.fn then pcall(hookfunction, h.fn, h.old) end
+        end
+        if Rec.Hooks.nc and hookmetamethod then pcall(hookmetamethod, game, "__namecall", Rec.Hooks.nc.old) end
+        for _, w in ipairs(Rec.Wrapped or {}) do pcall(rawset, w.t, w.k, w.f) end
+        Rec.Wrapped = {}
         table.clear(Rec.Hooks)
     end
     safe(function()
@@ -11493,6 +11539,17 @@ do
                         return
                     end
                     table.clear(Rec.Log); table.clear(Rec.Count)
+                    local names = {}
+                    pcall(function()
+                        for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+                            if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then
+                                names[#names + 1] = d.ClassName:sub(1, 1) .. ":" .. d:GetFullName():gsub("^ReplicatedStorage%.", "")
+                            end
+                        end
+                    end)
+                    table.sort(names)
+                    Rec.Log[1] = "REMOTE TERSEDIA: " .. table.concat(names, ", ")
+                    Rec.Log[2] = ("hook: fire=%s ncall=%s fn=%d"):format(tostring(Rec.Hooks.fire ~= nil), tostring(Rec.Hooks.nc ~= nil), #(Rec.Wrapped or {}))
                 end
                 Rec.On = on and true or false
             end,
