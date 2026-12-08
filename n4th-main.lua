@@ -11359,7 +11359,7 @@ do
     safe(function()
         UI.BoxToggle = controls:Toggle({
             Title = "Auto masuk Display Box",
-            Desc = "Item terpilih yang mencapai 200 langsung di-drop di posisi karakter. Berdiri di dekat Display Box (donation box) supaya item masuk ke dalamnya.",
+            Desc = "Item terpilih yang mencapai 200 langsung di-drop di posisi karakter. Cocok untuk Display Box. Donation Box butuh mekanisme lain (lihat Rekam aksi Donation Box).",
             Value = false,
             Callback = function(on)
                 if on then
@@ -11419,6 +11419,96 @@ do
         controls:Button({
             Title = "Refresh daftar backpack",
             Callback = function() UI.later("boxRefresh", function() UI.BoxRefresh(true) end) end,
+        })
+    end)
+
+    -- Perekam remote: untuk mempelajari cara game memproses Donation Box (wrench -> Give Gift -> pilih item)
+    local Rec = { On = false, Log = {}, Count = {}, Hooks = {} }
+    Session.BoxRec = Rec
+    local function fmt(v, depth)
+        depth = depth or 0
+        local t = typeof(v)
+        if t == "string" then return ("%q"):format(v:sub(1, 60)) end
+        if t == "table" then
+            if depth >= 2 then return "{...}" end
+            local parts, n = {}, 0
+            for k, x in pairs(v) do
+                n += 1
+                if n > 8 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = tostring(k) .. "=" .. fmt(x, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        if t == "Instance" then return "<" .. v.ClassName .. " " .. v.Name .. ">" end
+        return tostring(v)
+    end
+    local function record(kind, remote, ...)
+        if not Rec.On then return end
+        local ok, name = pcall(function() return remote:GetFullName() end)
+        name = ok and name or tostring(remote)
+        local c = (Rec.Count[name] or 0) + 1
+        Rec.Count[name] = c
+        if c > 25 then return end -- remote yang sering terkirim (gerak dll.) diabaikan
+        local args = table.pack(...)
+        local parts = {}
+        for i = 1, args.n do parts[i] = fmt(args[i]) end
+        Rec.Log[#Rec.Log + 1] = ("%s %s(%s)"):format(kind, name:gsub("^ReplicatedStorage%.", ""), table.concat(parts, ", "))
+        while #Rec.Log > 150 do table.remove(Rec.Log, 1) end
+    end
+    local function recStart()
+        if Rec.Hooks.fire then return true end
+        if type(hookfunction) ~= "function" then return false, "executor tidak punya hookfunction" end
+        local wrap = newcclosure or function(f) return f end
+        local okE, fireFn = pcall(function() return Instance.new("RemoteEvent").FireServer end)
+        local okF, invFn = pcall(function() return Instance.new("RemoteFunction").InvokeServer end)
+        if not okE or not okF then return false, "tidak bisa mengambil FireServer" end
+        local oldFire, oldInv
+        oldFire = hookfunction(fireFn, wrap(function(self, ...)
+            pcall(record, "Fire", self, ...)
+            return oldFire(self, ...)
+        end))
+        oldInv = hookfunction(invFn, wrap(function(self, ...)
+            pcall(record, "Invoke", self, ...)
+            return oldInv(self, ...)
+        end))
+        Rec.Hooks.fire, Rec.Hooks.inv = { fn = fireFn, old = oldFire }, { fn = invFn, old = oldInv }
+        return true
+    end
+    Session.BoxRecStop = function()
+        Rec.On = false
+        for _, h in pairs(Rec.Hooks) do pcall(hookfunction, h.fn, h.old) end
+        table.clear(Rec.Hooks)
+    end
+    safe(function()
+        controls:Toggle({
+            Title = "Rekam aksi Donation Box",
+            Desc = "Nyalakan, lalu donasi 1 item secara manual (wrench box > Give Gift > pilih item > konfirmasi). Setelah itu tekan Salin log dan kirim ke saya.",
+            Value = false,
+            Callback = function(on)
+                if on then
+                    local ok, err = recStart()
+                    if not ok then
+                        notify("Rekam", tostring(err), 4)
+                        UI.later("recOff", function() UI.BoxRecToggle:Set(false) end)
+                        return
+                    end
+                    table.clear(Rec.Log); table.clear(Rec.Count)
+                end
+                Rec.On = on and true or false
+            end,
+        })
+    end)
+    safe(function()
+        controls:Button({
+            Title = "Salin log rekaman",
+            Desc = "Menyalin remote yang terkirim ke clipboard (juga dicetak di console F9).",
+            Callback = function()
+                local text = #Rec.Log > 0 and table.concat(Rec.Log, "\n") or "(log kosong)"
+                print("[n4th] Log Donation Box:\n" .. text)
+                local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+                if clip then pcall(clip, text) notify("Rekam", "Log disalin (" .. #Rec.Log .. " baris)", 3)
+                else notify("Rekam", "Tidak ada clipboard, lihat console F9", 4) end
+            end,
         })
     end)
 
@@ -14476,6 +14566,7 @@ end)
 Session.Cleanup = function()
     AutoDrop.On, AutoDrop.Cancelled = false, true
     if Session.BoxDrop then Session.BoxDrop.On = false end
+    if Session.BoxRecStop then pcall(Session.BoxRecStop) end
     State.Running = false
     Clear.Running = false
     Farmer.Running = false
