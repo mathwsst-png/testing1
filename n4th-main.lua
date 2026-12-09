@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix8"
+Session.Build = "2026-12-09-donasi-fix9"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.6.0-fix8 | Tester",
+    Author = "v6.7.0-fix9 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11578,9 +11578,194 @@ do (function()
         return res, why
     end
 
+    -- ===== TAHAP 2: pastikan Wrench, cari Donation Box terdekat, klik =====
+    function D.player()
+        if not Refs.State then return nil end
+        local ok, s = pcall(Refs.State)
+        if ok and type(s) == "table" and type(s.x) == "number" and s.active ~= false then return s end
+        return nil
+    end
+
+    -- Pastikan slot 1 = Wrench. Asumsi: kalau belum pernah dites, slot 1 sedang Fist.
+    function D.ensureWrench()
+        local bar = D.hotbar()
+        if not bar then return false, "hotbar tidak ketemu" end
+        local sig = D.sig(bar[1])
+        if D.WrenchSig and sig == D.WrenchSig then
+            log("Slot 1 sudah Wrench (sidik jari cocok)")
+            return true
+        end
+        AutoPlace.clickGui(bar[1])
+        task.wait(0.5)
+        local after = D.hotbar()
+        local sig2 = after and D.sig(after[1]) or sig
+        if sig2 == sig then return false, "slot 1 tidak berubah" end
+        D.WrenchSig = sig2
+        log("Slot 1 ditekan, sidik jari Wrench disimpan")
+        return true
+    end
+
+    -- Semua Donation Box di world (nama item mengandung "donation")
+    function D.findBoxes()
+        local w = Refs.World
+        local list = {}
+        if not w or type(w.fg) ~= "table" then return list end
+        local isBox = {}
+        for y = 0, w.h - 1 do
+            local row = w.fg[y]
+            if row then
+                for x = 0, w.w - 1 do
+                    local id = row[x]
+                    if id and id ~= 0 then
+                        local v = isBox[id]
+                        if v == nil then
+                            local n = string.lower(tostring(itemName(id) or ""))
+                            v = string.find(n, "donation", 1, true) ~= nil
+                            isBox[id] = v
+                        end
+                        if v then list[#list + 1] = { x = x, y = y, id = id } end
+                    end
+                end
+            end
+            if y % 20 == 0 then task.wait() end
+        end
+        return list
+    end
+
+    -- Posisi layar tengah tile (x,y)
+    function D.tileScreen(tx, ty)
+        local v = getView()
+        local s = D.player()
+        if not (v and s) then return nil end
+        local c = v.pv.AbsolutePosition + v.pv.AbsoluteSize / 2
+        local px = c.X + (tx + 0.5 - s.x) * v.ts
+        local py = c.Y + (ty + 0.5 - (s.y - 0.475)) * v.ts
+        return px, py, v.pv
+    end
+
+    function D.clickAt(px, py, pv)
+        local sg = pv:FindFirstAncestorWhichIsA("ScreenGui")
+        local inset = game:GetService("GuiService"):GetGuiInset()
+        local y = py + ((sg and sg.IgnoreGuiInset) and 0 or inset.Y)
+        local ok, err = pcall(function()
+            local vim = game:GetService("VirtualInputManager")
+            vim:SendMouseMoveEvent(px, y, game)
+            task.wait(0.05)
+            vim:SendMouseButtonEvent(px, y, 0, true, game, 0)
+            task.wait(0.07)
+            vim:SendMouseButtonEvent(px, y, 0, false, game, 0)
+        end)
+        return ok, err
+    end
+
+    function D.snapshot()
+        local set = {}
+        for _, o in ipairs(PlayerGui:GetDescendants()) do
+            if o:IsA("GuiObject") and not o:FindFirstAncestor("ChatGui") and not o:FindFirstAncestor("Tiles")
+                and not o:FindFirstAncestor("PlayerView") and AutoPlace.guiVisible(o) then
+                set[o] = true
+            end
+        end
+        return set
+    end
+
+    function D.testBox()
+        if D.Busy then return false, "sedang berjalan" end
+        D.Busy = true
+        D.Log = {}
+        local ok, res, why = pcall(function()
+            if not Refs.World then return false, "world belum terbaca" end
+            local okW, whyW = D.ensureWrench()
+            if not okW then
+                log("Gagal ganti Wrench: " .. tostring(whyW))
+                return false, whyW
+            end
+            local boxes = D.findBoxes()
+            log(("Donation Box ditemukan: %d"):format(#boxes))
+            if #boxes == 0 then return false, "tidak ada Donation Box di world ini" end
+            local s = D.player()
+            if not s then return false, "karakter tidak terbaca" end
+            local cx, cy = s.x, s.y - 0.475
+            for _, b in ipairs(boxes) do b.d = math.sqrt((b.x + 0.5 - cx) ^ 2 + (b.y + 0.5 - cy) ^ 2) end
+            table.sort(boxes, function(a, b) return a.d < b.d end)
+            for i = 1, math.min(5, #boxes) do
+                local b = boxes[i]
+                log(("  #%d %s [%d] di (%d,%d) jarak %.1f"):format(i, itemName(b.id), b.id, b.x, b.y, b.d))
+            end
+            local box0 = boxes[1]
+            -- dump data item untuk tahap berikutnya
+            local item = ItemDB[box0.id]
+            if type(item) == "table" then
+                local keys = {}
+                for k, v in pairs(item) do
+                    local tv = type(v)
+                    keys[#keys + 1] = tostring(k) .. "=" .. ((tv == "table" or tv == "function") and tv or tostring(v))
+                end
+                table.sort(keys)
+                log("  data item: " .. table.concat(keys, ", "))
+            end
+            -- jalan mendekat kalau di luar jangkauan
+            local R = 2.5
+            if Refs.Hud and type(Refs.Hud.punchRange) == "function" then
+                local okR, r = pcall(Refs.Hud.punchRange)
+                if okR and type(r) == "number" and r > 0 then R = r end
+            end
+            if box0.d > R - 0.4 then
+                log(("Di luar jangkauan (%.1f > %.1f), jalan mendekat"):format(box0.d, R))
+                local walked = false
+                for _, dx in ipairs({ -1, 1, -2, 2, -3, 3 }) do
+                    local tx = box0.x + dx
+                    if Auto.walkTo(tx, box0.y, 15) then
+                        log("Sampai di (" .. tx .. "," .. box0.y .. ")")
+                        walked = true
+                        break
+                    end
+                end
+                if not walked then return false, "tidak bisa jalan ke dekat box" end
+                task.wait(0.4)
+                s = D.player()
+                if not s then return false, "karakter hilang setelah jalan" end
+            end
+            local px, py, pv = D.tileScreen(box0.x, box0.y)
+            if not px then return false, "view tile tidak ketemu" end
+            local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+            log(("Klik tile (%d,%d) di layar (%d,%d), viewport %dx%d"):format(box0.x, box0.y, px, py, vp.X, vp.Y))
+            if px < 0 or py < 0 or px > vp.X or py > vp.Y then return false, "box di luar layar" end
+            local before = D.snapshot()
+            local clicked, err = D.clickAt(px, py, pv)
+            log("Klik terkirim: " .. tostring(clicked) .. (err and (" | " .. tostring(err)) or ""))
+            task.wait(1)
+            local n = 0
+            for o in pairs(D.snapshot()) do
+                if not before[o] then
+                    if n >= 80 then log("... dipotong 80 baris") break end
+                    n += 1
+                    local extra = ""
+                    if o:IsA("TextButton") or o:IsA("TextLabel") or o:IsA("TextBox") then
+                        local okT, tv = pcall(function() return o.Text end)
+                        if okT and tv ~= "" then extra = ' "' .. tostring(tv):sub(1, 60) .. '"' end
+                    end
+                    log(("UI BARU: %s [%s]%s pos=%d,%d size=%dx%d"):format(short(o), o.ClassName, extra,
+                        o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
+                end
+            end
+            if n == 0 then log("Tidak ada UI baru setelah klik (tile mungkin tidak terklik / di luar jangkauan)") end
+            return true, n
+        end)
+        D.Busy = false
+        if not ok then
+            log("ERROR: " .. tostring(res))
+            res, why = false, tostring(res)
+        end
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
+        D.Status = res and ("Klik terkirim, UI baru: " .. tostring(why)) or ("Gagal: " .. tostring(why))
+        return res, why
+    end
+
     local tab = makeTab("Auto Donasi", "gift", "farm")
     safe(function() UI.DonateStatus = tab:Paragraph({ Title = "Status", Desc = "Tahap 1: tes deteksi hotbar" }) end)
-    local ctl = box(tab, "Tes (tahap 1)", true)
+    local ctl = box(tab, "Tes (tahap 1-2)", true)
     safe(function()
         ctl:Button({
             Title = "Tes: ganti Fist ke Wrench",
@@ -11588,6 +11773,21 @@ do (function()
             Callback = function()
                 task.spawn(function()
                     local ok, info = D.testWrench()
+                    notify("Auto Donasi", D.Status, 5)
+                    if UI.DonateStatus then
+                        pcall(function() UI.DonateStatus:SetDesc(D.Status .. "\nLog disalin ke clipboard & console (F9)") end)
+                    end
+                end)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Tes 2: Wrench + klik Donation Box terdekat",
+            Desc = "Pastikan slot 1 sedang Fist. Ganti ke Wrench, cari Donation Box terdekat, jalan mendekat, lalu klik. UI baru yang muncul dicatat ke clipboard.",
+            Callback = function()
+                task.spawn(function()
+                    D.testBox()
                     notify("Auto Donasi", D.Status, 5)
                     if UI.DonateStatus then
                         pcall(function() UI.DonateStatus:SetDesc(D.Status .. "\nLog disalin ke clipboard & console (F9)") end)
