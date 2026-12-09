@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-donate-fix5"
+Session.Build = "2026-12-09-autobox-donate-fix6"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.5.0-fix5 | Tester",
+    Author = "v6.5.0-fix6 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11400,19 +11400,29 @@ do (function()
         if not w or not w.fg or not st then return nil end
         local px, py = math.floor(st.x + 0.5), math.floor(st.y)
         local best, bd
-        for dy = -6, 6 do
+        local seenNames, nTiles = {}, 0
+        BoxDrop.ScanInfo = nil
+        for dy = -8, 8 do
             local row = w.fg[py + dy]
             if row then
-                for dx = -6, 6 do
+                for dx = -8, 8 do
                     local id = row[px + dx]
                     local it = id and id ~= 0 and ItemDB[id]
-                    if it and type(it.name) == "string" and it.name:lower():find("donation", 1, true) then
+                    if it and type(it.name) == "string" then
+                        nTiles += 1
+                        if #seenNames < 10 and not seenNames[it.name] then
+                            seenNames[it.name] = true
+                            seenNames[#seenNames + 1] = it.name
+                        end
+                    end
+                    if it and type(it.name) == "string" and it.name:lower():find("donat", 1, true) then
                         local d = dx * dx + dy * dy
                         if not bd or d < bd then best, bd = { px + dx, py + dy }, d end
                     end
                 end
             end
         end
+        BoxDrop.ScanInfo = ("pos %d,%d | %d tile | nama: %s"):format(px, py, nTiles, table.concat(seenNames, ", "))
         if best then return best[1], best[2] end
         return nil
     end
@@ -11607,6 +11617,7 @@ do (function()
             Title = "Tes donasi 1 item sekarang",
             Desc = "Berdiri dekat Donation Box, pilih item, tekan ini. Memasukkan 1 item lewat dialog dan menampilkan langkah / error di Status.",
             Callback = function()
+                notify("Tes donasi", "Tombol ditekan", 2)
                 if BoxDrop.Busy then notify("Tes donasi", "Masih sibuk", 3) return end
                 local reason = startError()
                 if reason then BoxDrop.Status = "Gagal: " .. reason notify("Tes donasi", reason, 4) return end
@@ -11614,12 +11625,17 @@ do (function()
                 task.spawn(function()
                     local ok, err = pcall(function()
                         local bx, by = findDonationBox()
-                        if not bx then BoxDrop.Status = "Gagal: tidak ada Donation Box dalam 6 tile dari karakter" return end
+                        if not bx then
+                            BoxDrop.Status = "Gagal: Donation Box tidak terdeteksi. " .. tostring(BoxDrop.ScanInfo)
+                            notify("Tes donasi", BoxDrop.Status, 8)
+                            return
+                        end
+                        notify("Tes donasi", "Box ketemu di " .. bx .. "," .. by .. ", mulai donasi", 3)
                         local got, why = donateUI(BoxDrop.Item, 1, bx, by, function() return alive() end)
                         BoxDrop.Status = why and ("Gagal: " .. why) or ("Tes berhasil: " .. got .. " item masuk")
                         notify("Tes donasi", BoxDrop.Status, 5)
                     end)
-                    if not ok then BoxDrop.Status = "Gagal: " .. tostring(err) end
+                    if not ok then BoxDrop.Status = "Gagal: " .. tostring(err) notify("Tes donasi", BoxDrop.Status, 8) end
                     BoxDrop.Busy = false
                 end)
             end,
