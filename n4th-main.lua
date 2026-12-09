@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec7"
+Session.Build = "2026-12-09-autobox-rec8"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -11585,6 +11585,39 @@ do
                         end
                     end
                 end
+                -- cari teks dialog di MANA PUN (tanpa syarat Visible), termasuk CoreGui / gethui / nil
+                lines[#lines + 1] = "--- PENCARIAN TEKS (gift / donat / choose / rarity) ---"
+                local roots, seenR = { PlayerGui }, {}
+                pcall(function() roots[#roots + 1] = game:GetService("CoreGui") end)
+                pcall(function() if type(gethui) == "function" then roots[#roots + 1] = gethui() end end)
+                local function scan(root)
+                    local okd, list = pcall(function() return root:GetDescendants() end)
+                    if not okd then return end
+                    for _, d in ipairs(list) do
+                        if #lines >= 330 then return end
+                        if (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) and not seenR[d] then
+                            local t = tostring(d.Text):lower()
+                            if t:find("gift", 1, true) or t:find("donat", 1, true) or t:find("choose", 1, true) or t:find("rarity", 1, true) then
+                                seenR[d] = true
+                                local gui = d:FindFirstAncestorWhichIsA("ScreenGui")
+                                lines[#lines + 1] = ("%s %s | text=%q | Visible=%s | ScreenGui.Enabled=%s | conns=%s"):format(
+                                    d.ClassName, d:GetFullName():sub(-120), tostring(d.Text):sub(1, 50), tostring(d.Visible),
+                                    gui and tostring(gui.Enabled) or "?", (d:IsA("TextButton") and conns(d)) or "")
+                            end
+                        end
+                    end
+                end
+                for _, r in ipairs(roots) do scan(r) end
+                pcall(function()
+                    if type(getnilinstances) == "function" then
+                        for _, d in ipairs(getnilinstances()) do
+                            if #lines >= 330 then break end
+                            if (d:IsA("TextLabel") or d:IsA("TextButton")) and tostring(d.Text):lower():find("gift", 1, true) then
+                                lines[#lines + 1] = "NIL " .. d.ClassName .. " " .. d.Name .. " | text=" .. tostring(d.Text):sub(1, 40)
+                            end
+                        end
+                    end
+                end)
                 local text = #lines > 0 and table.concat(lines, "\n") or "(tidak ada)"
                 print("[n4th] Dump UI:\n" .. text)
                 local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
