@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix22"
+Session.Build = "2026-12-09-donasi-fix23"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.13-fix22 | Tester",
+    Author = "v6.7.14-fix23 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12061,6 +12061,40 @@ do (function()
                         b.AbsoluteSize.X, b.AbsoluteSize.Y))
                 end
                 -- Dump rinci tiap tombol: atribut + sidik jari huruf BitmapText (teks tidak bisa dibaca langsung)
+                -- Peta huruf font bitmap: "x,y" ImageRectOffset -> karakter (hasil deduksi dari "Donation Box", "Cancel", "Give Gift")
+                local FONT = {
+                    ["150,113"] = "a", ["226,113"] = "c", ["302,113"] = "e", ["340,113"] = "f", ["436,113"] = "i",
+                    ["517,113"] = "l", ["586,113"] = "n", ["620,113"] = "o", ["789,113"] = "t", ["848,113"] = "v",
+                    ["934,113"] = "x", ["45,57"] = "B", ["78,57"] = "C", ["123,57"] = "D", ["221,57"] = "G",
+                }
+                D.FontUnknown = D.FontUnknown or {}
+                local function decode(root)
+                    local g = {}
+                    for _, d in ipairs(root:GetDescendants()) do
+                        if d:IsA("ImageLabel") and d:FindFirstAncestor("BitmapText") then g[#g + 1] = d end
+                    end
+                    table.sort(g, function(a, b)
+                        local ra, rb = math.floor(a.AbsolutePosition.Y / 24), math.floor(b.AbsolutePosition.Y / 24)
+                        if ra ~= rb then return ra < rb end
+                        return a.AbsolutePosition.X < b.AbsolutePosition.X
+                    end)
+                    local out, prevR, prevRow = {}, nil, nil
+                    for _, d in ipairs(g) do
+                        local row = math.floor(d.AbsolutePosition.Y / 24)
+                        if prevRow and row ~= prevRow then out[#out + 1] = " / " prevR = nil end
+                        if prevR and d.AbsolutePosition.X - prevR > 5 then out[#out + 1] = " " end
+                        local k = ("%d,%d"):format(d.ImageRectOffset.X, d.ImageRectOffset.Y)
+                        local ch = FONT[k]
+                        if not ch then
+                            ch = "{" .. k .. "}"
+                            D.FontUnknown[k] = true
+                        end
+                        out[#out + 1] = ch
+                        prevR = d.AbsolutePosition.X + d.AbsoluteSize.X
+                        prevRow = row
+                    end
+                    return table.concat(out)
+                end
                 local function glyphs(root)
                     local g = {}
                     for _, d in ipairs(root:GetDescendants()) do
@@ -12068,7 +12102,7 @@ do (function()
                     end
                     table.sort(g, function(a, b) return a.AbsolutePosition.X < b.AbsolutePosition.X end)
                     local out = {}
-                    for i = 1, math.min(14, #g) do
+                    for i = 1, math.min(30, #g) do
                         out[#out + 1] = ("%d,%d"):format(g[i].ImageRectOffset.X, g[i].ImageRectOffset.Y)
                     end
                     return #g, table.concat(out, " ")
@@ -12089,14 +12123,14 @@ do (function()
                     end
                     for i, b in ipairs(btns) do
                         local n, fp = glyphs(b)
-                        log(("  detail tombol #%d: name=%s attr=%s | huruf=%d | %s"):format(i, b.Name, attrs(b), n, fp))
+                        log(("  detail tombol #%d: TEKS=\"%s\" name=%s attr=%s | huruf=%d | %s"):format(i, decode(b), b.Name, attrs(b), n, fp))
                         local bt = b:FindFirstChild("BitmapText")
                         if bt then log(("      BitmapText attr=%s"):format(attrs(bt))) end
                     end
                     local ttl = body:FindFirstChild("BitmapText")
                     if ttl then
                         local n, fp = glyphs(ttl)
-                        log(("  judul panel: attr=%s | huruf=%d | %s"):format(attrs(ttl), n, fp))
+                        log(("  judul panel: TEKS=\"%s\" attr=%s | huruf=%d | %s"):format(decode(ttl), attrs(ttl), n, fp))
                     end
                     local gifts = body:FindFirstChild("Gifts")
                     if gifts then
@@ -12120,10 +12154,16 @@ do (function()
                                         ic.ImageRectOffset.Y, tostring(ic.Image):sub(1, 30))
                                 end
                                 local n, fp = glyphs(e)
-                                log(("  hadiah: %s attr=%s | %s | huruf=%d | %s"):format(e.Name, attrs(e), nm, n, fp))
+                                log(("  hadiah: TEKS=\"%s\" %s attr=%s | %s | huruf=%d | %s"):format(decode(e), e.Name, attrs(e), nm, n, fp))
                             end
                         end
                     end
+                end
+                do
+                    local unk = {}
+                    for k in pairs(D.FontUnknown) do unk[#unk + 1] = k end
+                    table.sort(unk)
+                    if #unk > 0 then log("  huruf belum dikenal: " .. table.concat(unk, " ")) end
                 end
                 local main = (#btns <= 2) and btns[1] or nil
                 if main then
