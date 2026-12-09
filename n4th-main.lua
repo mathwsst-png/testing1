@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix9"
+Session.Build = "2026-12-09-donasi-fix10"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.0-fix9 | Tester",
+    Author = "v6.7.1-fix10 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11632,9 +11632,58 @@ do (function()
         return list
     end
 
+    -- Diagnosa kontainer tile (untuk memetakan tile -> layar)
+    function D.viewDiag()
+        local gg = PlayerGui:FindFirstChild("GameGui")
+        local world = gg and gg:FindFirstChild("World")
+        local cam = world and world:FindFirstChild("Camera")
+        local tiles = cam and cam:FindFirstChild("Tiles")
+        local pv = cam and cam:FindFirstChild("PlayerView")
+        log(("View: GameGui=%s World=%s Camera=%s Tiles=%s PlayerView=%s"):format(
+            tostring(gg ~= nil), tostring(world ~= nil), tostring(cam ~= nil), tostring(tiles ~= nil), tostring(pv ~= nil)))
+        if gg then
+            local sg = gg:IsA("ScreenGui") and gg or gg:FindFirstAncestorWhichIsA("ScreenGui")
+            log("  GameGui IgnoreGuiInset=" .. tostring(sg and sg.IgnoreGuiInset))
+        end
+        if pv then
+            log(("  PlayerView [%s] pos=%d,%d size=%dx%d"):format(pv.ClassName,
+                pv.AbsolutePosition.X, pv.AbsolutePosition.Y, pv.AbsoluteSize.X, pv.AbsoluteSize.Y))
+        end
+        if tiles then
+            local kids = tiles:GetChildren()
+            log(("  Tiles [%s] anak=%d pos=%d,%d size=%dx%d"):format(tiles.ClassName, #kids,
+                tiles.AbsolutePosition.X, tiles.AbsolutePosition.Y, tiles.AbsoluteSize.X, tiles.AbsoluteSize.Y))
+            for i = 1, math.min(4, #kids) do
+                local k = kids[i]
+                if k:IsA("GuiObject") then
+                    log(("    anak %d: %s [%s] pos=%d,%d size=%dx%d"):format(i, k.Name, k.ClassName,
+                        k.AbsolutePosition.X, k.AbsolutePosition.Y, k.AbsoluteSize.X, k.AbsoluteSize.Y))
+                else
+                    log(("    anak %d: %s [%s]"):format(i, k.Name, k.ClassName))
+                end
+            end
+        end
+    end
+
+    -- Cadangan getView: ukuran tile dari GuiObject mana pun di dalam Tiles
+    function D.altView()
+        local gg = PlayerGui:FindFirstChild("GameGui")
+        local world = gg and gg:FindFirstChild("World")
+        local cam = world and world:FindFirstChild("Camera")
+        local tiles = cam and cam:FindFirstChild("Tiles")
+        local pv = cam and cam:FindFirstChild("PlayerView")
+        if not (tiles and pv) then return nil end
+        for _, o in ipairs(tiles:GetDescendants()) do
+            if o:IsA("GuiObject") and o.AbsoluteSize.X > 4 and o.AbsoluteSize.X == o.AbsoluteSize.Y then
+                return { tiles = tiles, pv = pv, ts = o.AbsoluteSize.X }
+            end
+        end
+        return nil
+    end
+
     -- Posisi layar tengah tile (x,y)
     function D.tileScreen(tx, ty)
-        local v = getView()
+        local v = getView() or D.altView()
         local s = D.player()
         if not (v and s) then return nil end
         local c = v.pv.AbsolutePosition + v.pv.AbsoluteSize / 2
@@ -11726,8 +11775,10 @@ do (function()
                 s = D.player()
                 if not s then return false, "karakter hilang setelah jalan" end
             end
+            log(("Jangkauan R=%.1f, jarak box %.1f"):format(R, box0.d))
+            D.viewDiag()
             local px, py, pv = D.tileScreen(box0.x, box0.y)
-            if not px then return false, "view tile tidak ketemu" end
+            if not px then return false, "view tile tidak ketemu (lihat baris View di atas)" end
             local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
             log(("Klik tile (%d,%d) di layar (%d,%d), viewport %dx%d"):format(box0.x, box0.y, px, py, vp.X, vp.Y))
             if px < 0 or py < 0 or px > vp.X or py > vp.Y then return false, "box di luar layar" end
@@ -11757,6 +11808,7 @@ do (function()
             log("ERROR: " .. tostring(res))
             res, why = false, tostring(res)
         end
+        if not res then log("GAGAL: " .. tostring(why)) end
         local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
         if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
         D.Status = res and ("Klik terkirim, UI baru: " .. tostring(why)) or ("Gagal: " .. tostring(why))
