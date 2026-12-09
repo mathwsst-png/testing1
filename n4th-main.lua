@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix12"
+Session.Build = "2026-12-09-donasi-fix13"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.3-fix12 | Tester",
+    Author = "v6.7.4-fix13 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11742,7 +11742,6 @@ do (function()
                 end
             end
         end
-        if not (tiles and pv) then D.deepDiag() end
     end
 
     -- Cadangan getView: ukuran tile dari GuiObject mana pun di dalam Tiles
@@ -11759,6 +11758,101 @@ do (function()
             end
         end
         return nil
+    end
+
+    -- Nama UI diacak, jadi kontainer tile dicari dari jumlah ImageLabel terbanyak
+    function D.tileContainer()
+        local gg = PlayerGui:FindFirstChild("GameGui")
+        if not gg then return nil end
+        local counts = {}
+        for _, o in ipairs(gg:GetDescendants()) do
+            if o:IsA("ImageLabel") and o.Parent then counts[o.Parent] = (counts[o.Parent] or 0) + 1 end
+        end
+        local best, bn
+        for par, n in pairs(counts) do
+            if n >= 200 and (not bn or n > bn) then best, bn = par, n end
+        end
+        return best, bn
+    end
+
+    -- Frame dunia terbesar di bawah GameGui (pusat = posisi pemain di layar)
+    function D.worldFrame()
+        local gg = PlayerGui:FindFirstChild("GameGui")
+        local best, area
+        if gg then
+            for _, c in ipairs(gg:GetChildren()) do
+                if c:IsA("GuiObject") then
+                    local a = c.AbsoluteSize.X * c.AbsoluteSize.Y
+                    if not area or a > area then best, area = c, a end
+                end
+            end
+        end
+        return best
+    end
+
+    -- Cari label tile Donation Box lewat posisi sprite di atlas, pilih yang terdekat dengan pemain
+    function D.atlasPoint(box0, item)
+        local par, n = D.tileContainer()
+        if not par then
+            log("Kontainer tile (>=200 ImageLabel) TIDAK ketemu")
+            return nil
+        end
+        log(("Kontainer tile: %s [%d ImageLabel]"):format(short(par), n))
+        local sizes, samples = {}, 0
+        local tx, ty = item and item.tx, item and item.ty
+        local matches, rectKinds = {}, {}
+        for _, c in ipairs(par:GetChildren()) do
+            if c:IsA("ImageLabel") then
+                local key = ("%dx%d"):format(c.AbsoluteSize.X, c.AbsoluteSize.Y)
+                sizes[key] = (sizes[key] or 0) + 1
+                if samples < 4 and c.AbsoluteSize.X > 0 and c.AbsoluteSize.X <= 200 then
+                    samples += 1
+                    log(("  contoh: %s pos=%d,%d size=%dx%d rectOff=%d,%d rectSize=%d,%d vis=%s img=%s"):format(
+                        c.Name, c.AbsolutePosition.X, c.AbsolutePosition.Y, c.AbsoluteSize.X, c.AbsoluteSize.Y,
+                        c.ImageRectOffset.X, c.ImageRectOffset.Y, c.ImageRectSize.X, c.ImageRectSize.Y,
+                        tostring(c.Visible), tostring(c.Image):sub(1, 40)))
+                end
+                local rs, ro = c.ImageRectSize, c.ImageRectOffset
+                if tx and ty and rs.X > 0 and c.Visible and c.AbsoluteSize.X > 0 and c.AbsoluteSize.X <= 200
+                    and ro.X == tx * rs.X and ro.Y == ty * rs.Y then
+                    matches[#matches + 1] = c
+                end
+            end
+        end
+        local list = {}
+        for k, v in pairs(sizes) do list[#list + 1] = { k = k, v = v } end
+        table.sort(list, function(a, b) return a.v > b.v end)
+        for i = 1, math.min(4, #list) do log(("  ukuran umum #%d: %s x%d"):format(i, list[i].k, list[i].v)) end
+        log(("Label cocok atlas (tx=%s, ty=%s): %d"):format(tostring(tx), tostring(ty), #matches))
+        if #matches == 0 then return nil end
+        local wf = D.worldFrame()
+        local cx, cy
+        if wf then
+            cx = wf.AbsolutePosition.X + wf.AbsoluteSize.X / 2
+            cy = wf.AbsolutePosition.Y + wf.AbsoluteSize.Y / 2
+            log(("Frame dunia: %s pos=%d,%d size=%dx%d pusat=%d,%d"):format(short(wf),
+                wf.AbsolutePosition.X, wf.AbsolutePosition.Y, wf.AbsoluteSize.X, wf.AbsoluteSize.Y, cx, cy))
+        else
+            local vp = workspace.CurrentCamera.ViewportSize
+            cx, cy = vp.X / 2, vp.Y / 2
+        end
+        local best, bd
+        for i, c in ipairs(matches) do
+            local mx = c.AbsolutePosition.X + c.AbsoluteSize.X / 2
+            local my = c.AbsolutePosition.Y + c.AbsoluteSize.Y / 2
+            local d = math.sqrt((mx - cx) ^ 2 + (my - cy) ^ 2)
+            if i <= 6 then log(("  cocok #%d: pusat=%d,%d ukuran=%d jarak ke pusat=%d"):format(i, mx, my, c.AbsoluteSize.X, d)) end
+            if not bd or d < bd then best, bd = c, d end
+        end
+        local ts = best.AbsoluteSize.X
+        local s = D.player()
+        if s then
+            log(("Kalibrasi: seharusnya selisih tile (%.2f,%.2f), terukur di layar (%.2f,%.2f)"):format(
+                box0.x + 0.5 - s.x, box0.y + 0.5 - (s.y - 0.475),
+                (best.AbsolutePosition.X + ts / 2 - cx) / ts, (best.AbsolutePosition.Y + best.AbsoluteSize.Y / 2 - cy) / ts))
+        end
+        return best.AbsolutePosition.X + best.AbsoluteSize.X / 2,
+            best.AbsolutePosition.Y + best.AbsoluteSize.Y / 2, best
     end
 
     -- Posisi layar tengah tile (x,y)
@@ -11862,7 +11956,11 @@ do (function()
             log(("Jangkauan R=%.1f, jarak box %.1f"):format(R, box0.d))
             D.viewDiag()
             local px, py, pv = D.tileScreen(box0.x, box0.y)
-            if not px then return false, "view tile tidak ketemu (lihat baris View di atas)" end
+            if not px then
+                log("Jalur lama tidak ada, pakai pencocokan atlas")
+                px, py, pv = D.atlasPoint(box0, ItemDB[box0.id])
+                if not px then return false, "label tile Donation Box tidak ketemu (lihat baris atlas di atas)" end
+            end
             local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
             log(("Klik tile (%d,%d) di layar (%d,%d), viewport %dx%d"):format(box0.x, box0.y, px, py, vp.X, vp.Y))
             if px < 0 or py < 0 or px > vp.X or py > vp.Y then return false, "box di luar layar" end
