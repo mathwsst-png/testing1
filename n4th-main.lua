@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix18"
+Session.Build = "2026-12-09-donasi-fix19"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.9-fix18 | Tester",
+    Author = "v6.7.10-fix19 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12028,7 +12028,7 @@ do (function()
             task.wait(1)
             local n = 0
             for o in pairs(D.snapshot()) do
-                if not before[o] then
+                if not before[o] and not (o:IsA("ImageLabel") and o:FindFirstAncestor("BitmapText")) then
                     if n >= 80 then log("... dipotong 80 baris") break end
                     n += 1
                     local extra = ""
@@ -12068,7 +12068,8 @@ do (function()
                     task.wait(1)
                     local n2 = 0
                     for o in pairs(D.snapshot()) do
-                        if not before2[o] and not o:IsA("ImageLabel") then
+                        if not before2[o] and not o:IsA("ImageLabel") and not o:FindFirstAncestor("Grid")
+                            and not o:FindFirstAncestor("BitmapText") then
                             if n2 >= 40 then log("... dipotong 40 baris") break end
                             n2 += 1
                             log(("  UI BARU (2): %s [%s] pos=%d,%d size=%dx%d"):format(short(o), o.ClassName,
@@ -12113,7 +12114,44 @@ do (function()
                             return a.AbsolutePosition.X < b.AbsolutePosition.X
                         end)
                         log(("Grid Backpack: %d slot terlihat (anak ImageButton)"):format(#slots))
-                        for i = 1, math.min(6, #slots) do
+                        -- indeks (tx,ty) -> nama item dari ItemDB mentah
+                        local byTile, nIdx = {}, 0
+                        local srcDB = Session.ItemDBSource
+                        if type(srcDB) == "table" then
+                            pcall(function()
+                                for id, it in pairs(srcDB) do
+                                    if type(it) == "table" and it.tx and it.ty and it.name then
+                                        local k = it.tx .. "," .. it.ty
+                                        local l = byTile[k]
+                                        if not l then l = {}; byTile[k] = l end
+                                        if #l < 3 then l[#l + 1] = ("%s[%s]"):format(tostring(it.name), tostring(id)) end
+                                        nIdx += 1
+                                    end
+                                end
+                            end)
+                        end
+                        log(("Indeks ItemDB: %d item punya tx,ty"):format(nIdx))
+                        local row = {}
+                        for i, sl in ipairs(slots) do
+                            local rx, ry
+                            for _, d in ipairs(sl:GetDescendants()) do
+                                if d:IsA("ImageLabel") and tostring(d.Image):find("82799209779866", 1, true) then
+                                    rx, ry = d.ImageRectOffset.X, d.ImageRectOffset.Y
+                                    break
+                                end
+                            end
+                            local nm = "?"
+                            if rx then
+                                local l = byTile[(rx / 32) .. "," .. (ry / 32)]
+                                nm = l and table.concat(l, "/") or ("tx" .. rx / 32 .. ",ty" .. ry / 32 .. " tak dikenal")
+                            end
+                            row[#row + 1] = ("#%d@%d,%d=%s"):format(i, sl.AbsolutePosition.X, sl.AbsolutePosition.Y, nm)
+                            if #row == 3 or i == #slots then
+                                log("  " .. table.concat(row, " | "))
+                                row = {}
+                            end
+                        end
+                        for i = 1, math.min(2, #slots) do
                             local sl = slots[i]
                             local info = {}
                             for _, d in ipairs(sl:GetDescendants()) do
