@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-donate-fix4"
+Session.Build = "2026-12-09-autobox-donate-fix5"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.5.0-fix4 | Tester",
+    Author = "v6.5.0-fix5 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11429,7 +11429,9 @@ do (function()
         if type(wrench) ~= "function" then return 0, "fungsi wrenchTile tidak ketemu" end
         local idx = slotIndexOf(id)
         if not idx then return 0, "item tidak ada di slot backpack" end
-        pcall(wrench, bx, by)
+        BoxDrop.Status = "Langkah 1: wrench box di " .. bx .. "," .. by
+        local okw, errw = pcall(wrench, bx, by)
+        if not okw then return 0, "wrenchTile error: " .. tostring(errw) end
         local d = waitFor(function()
             local x = donationBody()
             return x and #x.buttons >= 2 and x or nil
@@ -11448,6 +11450,7 @@ do (function()
         for i, b in ipairs(d.buttons) do if letters(b) == 21 then addCand(i) end end
         for i = 1, #d.buttons - 1 do addCand(i) end
         local opened
+        BoxDrop.Status = "Langkah 2: mencari tombol Give Gift (" .. #cands .. " kandidat)"
         for _, c in ipairs(cands) do
             if not live() then cancelAll() return 0, "dibatalkan" end
             fireBtn(c.b)
@@ -11463,6 +11466,7 @@ do (function()
         local grid = inv and inv:FindFirstChild("Holder") and inv.Holder:FindFirstChild("Backpack")
         grid = grid and grid:FindFirstChild("Panel") and grid.Panel:FindFirstChild("Grid")
         if not grid then cancelAll() return 0, "grid backpack tidak ketemu" end
+        BoxDrop.Status = "Langkah 3: memilih item di backpack"
         local target, n = nil, 0
         for _, b in ipairs(grid:GetChildren()) do
             if b:IsA("ImageButton") then
@@ -11480,6 +11484,7 @@ do (function()
         if not prompt then cancelAll() return 0, "prompt jumlah tidak muncul (item tidak bisa disumbangkan? min rarity 2)" end
         task.wait(0.5)
         prompt = donationBody() or prompt
+        BoxDrop.Status = "Langkah 4: isi jumlah " .. tostring(amount) .. " lalu konfirmasi"
         local tb = prompt.boxes[1]
         pcall(function() tb.Text = tostring(amount) end)
         pcall(function() if type(firesignal) == "function" then firesignal(tb.FocusLost, false) end end)
@@ -11594,6 +11599,30 @@ do (function()
         controls:Button({
             Title = "Refresh daftar backpack",
             Callback = function() UI.later("boxRefresh", function() UI.BoxRefresh(true) end) end,
+        })
+    end)
+
+    safe(function()
+        controls:Button({
+            Title = "Tes donasi 1 item sekarang",
+            Desc = "Berdiri dekat Donation Box, pilih item, tekan ini. Memasukkan 1 item lewat dialog dan menampilkan langkah / error di Status.",
+            Callback = function()
+                if BoxDrop.Busy then notify("Tes donasi", "Masih sibuk", 3) return end
+                local reason = startError()
+                if reason then BoxDrop.Status = "Gagal: " .. reason notify("Tes donasi", reason, 4) return end
+                BoxDrop.Busy = true
+                task.spawn(function()
+                    local ok, err = pcall(function()
+                        local bx, by = findDonationBox()
+                        if not bx then BoxDrop.Status = "Gagal: tidak ada Donation Box dalam 6 tile dari karakter" return end
+                        local got, why = donateUI(BoxDrop.Item, 1, bx, by, function() return alive() end)
+                        BoxDrop.Status = why and ("Gagal: " .. why) or ("Tes berhasil: " .. got .. " item masuk")
+                        notify("Tes donasi", BoxDrop.Status, 5)
+                    end)
+                    if not ok then BoxDrop.Status = "Gagal: " .. tostring(err) end
+                    BoxDrop.Busy = false
+                end)
+            end,
         })
     end)
 
