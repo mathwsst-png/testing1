@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix19"
+Session.Build = "2026-12-09-donasi-fix22"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.10-fix19 | Tester",
+    Author = "v6.7.13-fix22 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12060,7 +12060,72 @@ do (function()
                     log(("  tombol #%d: pos=%d,%d size=%dx%d"):format(i, b.AbsolutePosition.X, b.AbsolutePosition.Y,
                         b.AbsoluteSize.X, b.AbsoluteSize.Y))
                 end
-                local main = btns[1]
+                -- Dump rinci tiap tombol: atribut + sidik jari huruf BitmapText (teks tidak bisa dibaca langsung)
+                local function glyphs(root)
+                    local g = {}
+                    for _, d in ipairs(root:GetDescendants()) do
+                        if d:IsA("ImageLabel") and d:FindFirstAncestor("BitmapText") then g[#g + 1] = d end
+                    end
+                    table.sort(g, function(a, b) return a.AbsolutePosition.X < b.AbsolutePosition.X end)
+                    local out = {}
+                    for i = 1, math.min(14, #g) do
+                        out[#out + 1] = ("%d,%d"):format(g[i].ImageRectOffset.X, g[i].ImageRectOffset.Y)
+                    end
+                    return #g, table.concat(out, " ")
+                end
+                local function attrs(o)
+                    local okA, a = pcall(function() return o:GetAttributes() end)
+                    local t = {}
+                    if okA and type(a) == "table" then
+                        for k, v in pairs(a) do t[#t + 1] = tostring(k) .. "=" .. tostring(v) end
+                    end
+                    return #t > 0 and table.concat(t, ",") or "-"
+                end
+                if true then
+                    if #btns > 2 then
+                        log("Panel punya >2 tombol (box berisi hadiah?): hanya mencatat, TIDAK menekan tombol apa pun")
+                    else
+                        log(("Panel punya %d tombol (box kosong): catat sidik jari sebagai pembanding"):format(#btns))
+                    end
+                    for i, b in ipairs(btns) do
+                        local n, fp = glyphs(b)
+                        log(("  detail tombol #%d: name=%s attr=%s | huruf=%d | %s"):format(i, b.Name, attrs(b), n, fp))
+                        local bt = b:FindFirstChild("BitmapText")
+                        if bt then log(("      BitmapText attr=%s"):format(attrs(bt))) end
+                    end
+                    local ttl = body:FindFirstChild("BitmapText")
+                    if ttl then
+                        local n, fp = glyphs(ttl)
+                        log(("  judul panel: attr=%s | huruf=%d | %s"):format(attrs(ttl), n, fp))
+                    end
+                    local gifts = body:FindFirstChild("Gifts")
+                    if gifts then
+                        for _, e in ipairs(gifts:GetChildren()) do
+                            if e:IsA("TextButton") then
+                                local ic = e:FindFirstChildWhichIsA("ImageLabel")
+                                local nm = "?"
+                                if ic then
+                                    local l
+                                    pcall(function()
+                                        local srcDB = Session.ItemDBSource
+                                        for id, it in pairs(srcDB) do
+                                            if type(it) == "table" and it.tx == ic.ImageRectOffset.X / 32
+                                                and it.ty == ic.ImageRectOffset.Y / 32 and it.name then
+                                                l = (l and (l .. "/") or "") .. ("%s[%s]"):format(it.name, tostring(id))
+                                                if #l > 120 then break end
+                                            end
+                                        end
+                                    end)
+                                    nm = ("%s (rect %d,%d img=%s)"):format(l or "tak dikenal", ic.ImageRectOffset.X,
+                                        ic.ImageRectOffset.Y, tostring(ic.Image):sub(1, 30))
+                                end
+                                local n, fp = glyphs(e)
+                                log(("  hadiah: %s attr=%s | %s | huruf=%d | %s"):format(e.Name, attrs(e), nm, n, fp))
+                            end
+                        end
+                    end
+                end
+                local main = (#btns <= 2) and btns[1] or nil
                 if main then
                     local before2 = D.snapshot()
                     local okC, how = AutoPlace.clickGui(main)
@@ -12114,42 +12179,78 @@ do (function()
                             return a.AbsolutePosition.X < b.AbsolutePosition.X
                         end)
                         log(("Grid Backpack: %d slot terlihat (anak ImageButton)"):format(#slots))
-                        -- indeks (tx,ty) -> nama item dari ItemDB mentah
-                        local byTile, nIdx = {}, 0
-                        local srcDB = Session.ItemDBSource
-                        if type(srcDB) == "table" then
-                            pcall(function()
-                                for id, it in pairs(srcDB) do
-                                    if type(it) == "table" and it.tx and it.ty and it.name then
-                                        local k = it.tx .. "," .. it.ty
-                                        local l = byTile[k]
-                                        if not l then l = {}; byTile[k] = l end
-                                        if #l < 3 then l[#l + 1] = ("%s[%s]"):format(tostring(it.name), tostring(id)) end
-                                        nIdx += 1
-                                    end
+                        -- Isi inventori dari data game (Refs.Inv.slots), bukan tebakan dari ikon
+                        local inv = {}
+                        if Refs.Inv and Refs.Inv.slots then
+                            for _, sl in ipairs(Refs.Inv.slots) do
+                                if sl.id and (sl.n or 0) > 0 then
+                                    local it = ItemDB[sl.id]
+                                    inv[#inv + 1] = { id = sl.id, n = sl.n, name = it and it.name or "?",
+                                        kind = it and it.kind or "?", tx = it and it.tx, ty = it and it.ty }
                                 end
-                            end)
+                            end
                         end
-                        log(("Indeks ItemDB: %d item punya tx,ty"):format(nIdx))
-                        local row = {}
+                        log(("Inventori (data game): %d jenis item"):format(#inv))
+                        local parts = {}
+                        for i, e in ipairs(inv) do
+                            parts[#parts + 1] = ("%s[%s]x%s"):format(e.name, tostring(e.id), tostring(e.n))
+                            if #parts == 4 or i == #inv then
+                                log("  " .. table.concat(parts, " | "))
+                                parts = {}
+                            end
+                        end
+                        -- cocokkan tiap slot UI ke item inventori lewat posisi sprite (tx,ty) pada atlas ikon
+                        local uiOf = {}
                         for i, sl in ipairs(slots) do
-                            local rx, ry
                             for _, d in ipairs(sl:GetDescendants()) do
                                 if d:IsA("ImageLabel") and tostring(d.Image):find("82799209779866", 1, true) then
-                                    rx, ry = d.ImageRectOffset.X, d.ImageRectOffset.Y
+                                    for _, e in ipairs(inv) do
+                                        if e.tx and e.ty and d.ImageRectOffset.X == e.tx * 32 and d.ImageRectOffset.Y == e.ty * 32 then
+                                            uiOf[e.id] = uiOf[e.id] or {}
+                                            table.insert(uiOf[e.id], sl)
+                                        end
+                                    end
                                     break
                                 end
                             end
-                            local nm = "?"
-                            if rx then
-                                local l = byTile[(rx / 32) .. "," .. (ry / 32)]
-                                nm = l and table.concat(l, "/") or ("tx" .. rx / 32 .. ",ty" .. ry / 32 .. " tak dikenal")
+                        end
+                        local matched, unmatched = 0, {}
+                        for _, e in ipairs(inv) do
+                            if uiOf[e.id] then matched += 1 else unmatched[#unmatched + 1] = e.name .. "[" .. tostring(e.id) .. "]" end
+                        end
+                        log(("Slot UI cocok ke inventori: %d dari %d jenis item"):format(matched, #inv))
+                        if #unmatched > 0 then
+                            log("  tidak cocok (ikon di atlas lain?): " .. table.concat(unmatched, ", ", 1, math.min(12, #unmatched)))
+                        end
+                        -- Donasi 1 barang TES hanya kalau id-nya diisi eksplisit: getgenv().N4TH_DONATE_ID = <id>
+                        local wantId = getgenv and getgenv().N4TH_DONATE_ID
+                        if wantId and uiOf[wantId] then
+                            local target = uiOf[wantId][1]
+                            if #uiOf[wantId] > 1 then
+                                log(("PERINGATAN: ikon id %s cocok ke %d slot UI, pakai yang pertama"):format(tostring(wantId), #uiOf[wantId]))
                             end
-                            row[#row + 1] = ("#%d@%d,%d=%s"):format(i, sl.AbsolutePosition.X, sl.AbsolutePosition.Y, nm)
-                            if #row == 3 or i == #slots then
-                                log("  " .. table.concat(row, " | "))
-                                row = {}
+                            log(("[langkah] DONASI TES: tekan slot %s (id %s) pos=%d,%d"):format(target.Name, tostring(wantId),
+                                target.AbsolutePosition.X, target.AbsolutePosition.Y))
+                            local before3 = D.snapshot()
+                            local okD, howD = AutoPlace.clickGui(target)
+                            log(("Tekan slot: %s via %s"):format(tostring(okD), tostring(howD)))
+                            task.wait(1)
+                            local n3 = 0
+                            for o in pairs(D.snapshot()) do
+                                if not before3[o] and not o:IsA("ImageLabel") and not o:FindFirstAncestor("BitmapText")
+                                    and not o:FindFirstAncestor("Grid") then
+                                    if n3 >= 30 then log("... dipotong 30 baris") break end
+                                    n3 += 1
+                                    log(("  UI BARU (3): %s [%s] pos=%d,%d size=%dx%d"):format(short(o), o.ClassName,
+                                        o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
+                                end
                             end
+                            if n3 == 0 then log("Tidak ada UI baru (non-gambar) setelah slot ditekan") end
+                            log(("DonationPick masih terlihat: %s"):format(tostring(pick and AutoPlace.guiVisible(pick))))
+                        elseif wantId then
+                            log(("N4TH_DONATE_ID=%s tidak ditemukan di slot UI, tidak ada barang ditekan"):format(tostring(wantId)))
+                        else
+                            log("N4TH_DONATE_ID belum diisi: tidak ada barang yang ditekan")
                         end
                         for i = 1, math.min(2, #slots) do
                             local sl = slots[i]
@@ -12168,7 +12269,7 @@ do (function()
                     end
                     if n2 == 0 then log("Tidak ada UI baru (non-ImageLabel) setelah tombol") end
                 else
-                    log("Tidak ada TextButton terlihat di panel donasi")
+                    if #btns == 0 then log("Tidak ada TextButton terlihat di panel donasi") end
                 end
             else
                 log("Panel donasi tidak terdeteksi di MenuGui.Donation.Area.Panel.Body")
