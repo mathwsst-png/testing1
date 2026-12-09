@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec6"
+Session.Build = "2026-12-09-autobox-rec7"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -11552,8 +11552,11 @@ do
     safe(function()
         controls:Button({
             Title = "Dump UI game yang tampil",
-            Desc = "Buka dialog / daftar item di game, lalu tekan ini. Menyalin tombol & teks yang terlihat ke clipboard.",
+            Desc = "Tekan ini, lalu dalam 8 detik buka dialog / daftar item di game. Setelah itu tombol dan teks yang terlihat disalin ke clipboard.",
             Callback = function()
+                notify("Dump UI", "Dump dalam 8 detik: buka dialog / daftar item di game sekarang", 6)
+                task.spawn(function()
+                task.wait(8)
                 local lines = {}
                 local function conns(d)
                     if type(getconnections) ~= "function" then return "" end
@@ -11587,6 +11590,7 @@ do
                 local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
                 if clip then pcall(clip, text) notify("Dump UI", "Disalin (" .. #lines .. " baris)", 3)
                 else notify("Dump UI", "Tidak ada clipboard, lihat console F9", 4) end
+                end)
             end,
         })
     end)
