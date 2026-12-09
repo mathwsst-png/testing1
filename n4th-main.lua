@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix38"
+Session.Build = "2026-12-09-donasi-fix39"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3822,6 +3822,7 @@ local function playerState()
     end
     return nil
 end
+Session.playerState = playerState -- diekspor: tab di bawah berada di luar scope local ini
 
 local function fgIdAt(x, y)
     local w = Refs.World
@@ -4280,6 +4281,7 @@ end
 local function releaseInput()
     AutoInput.left, AutoInput.right, AutoInput.jump, AutoInput.down = false, false, false, false
 end
+Session.releaseInput = releaseInput -- diekspor: tab Auto Route Drop berada di luar scope local ini
 
 local function frame()
     task.wait()
@@ -7867,6 +7869,7 @@ local function dropItems(id, n, live, allowFlip)
     end
     return n - left, nil
 end
+Session.dropItems = dropItems -- diekspor: tab Auto Box berada di luar scope local ini
 
 -- Titik drop bersama (dipakai Pabrik, Farmer, Auto Farm):
 -- pergi ke titik drop (bisa world lain / WORLD:ID), drop item, lalu pulang ke world asal.
@@ -10294,7 +10297,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix38 | Tester",
+    Author = "v6.7.21-fix39 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -10919,7 +10922,7 @@ do (function()
                     return
                 end
                 RouteDrop.DropX, RouteDrop.DropY = x, y
-                local hs = playerState()
+                local hs = Session.playerState and Session.playerState() or nil
                 RouteDrop.DropFace = (hs and (hs.facing or 1) < 0) and -1 or 1
                 RouteDrop.World = Refs.World
                 if Session.Ready then Config.save(true) end
@@ -10991,7 +10994,7 @@ do (function()
                     RouteDrop.Running = false
                     RouteDrop.Status = "Dihentikan"
                     routeDropLog("Auto Route Drop dihentikan dari toggle.", true)
-                    releaseInput()
+                    if Session.releaseInput then Session.releaseInput() end
                 end
             end,
         })
@@ -11011,7 +11014,7 @@ do (function()
             RouteDrop.Running = false
             RouteDrop.Status = "Dihentikan"
             routeDropLog("Auto Route Drop dihentikan lewat tombol Stop.", true)
-            releaseInput()
+            if Session.releaseInput then Session.releaseInput() end
         end })
     end)
     safe(function()
@@ -11291,6 +11294,9 @@ Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "M
 do (function()
     local BoxDrop = Session.BoxDrop
     local NONE = "(belum dipilih)"
+    -- playerState & dropItems adalah local di bagian lain file (di luar scope blok ini): ambil lewat Session
+    local function playerState() return Session.playerState and Session.playerState() or nil end
+    local function dropItems(...) return Session.dropItems(...) end
 
     local function boxLabels()
         local out, selectedLabel = {}, NONE
