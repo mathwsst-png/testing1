@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix11"
+Session.Build = "2026-12-09-donasi-fix12"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.2-fix11 | Tester",
+    Author = "v6.7.3-fix12 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11641,6 +11641,76 @@ do (function()
         return list
     end
 
+    -- Diagnosa mendalam: cari di mana UI dunia berada sekarang
+    function D.deepDiag()
+        log("== DIAGNOSA STRUKTUR UI ==")
+        for _, g in ipairs(PlayerGui:GetChildren()) do
+            if g:IsA("ScreenGui") then
+                log(("ScreenGui %s enabled=%s anak=%d"):format(g.Name, tostring(g.Enabled), #g:GetChildren()))
+            end
+        end
+        local want = { Tiles = true, PlayerView = true, Camera = true, NameTag = true, World = true, Map = true, Grid = true }
+        local found = 0
+        for _, o in ipairs(PlayerGui:GetDescendants()) do
+            if want[o.Name] and found < 25 then
+                found += 1
+                local extra = ""
+                if o:IsA("GuiObject") then
+                    extra = (" pos=%d,%d size=%dx%d"):format(o.AbsolutePosition.X, o.AbsolutePosition.Y,
+                        o.AbsoluteSize.X, o.AbsoluteSize.Y)
+                end
+                log("Nama cocok: " .. short(o) .. " [" .. o.ClassName .. "]" .. extra .. " anak=" .. #o:GetChildren())
+            end
+        end
+        -- kontainer dengan banyak ImageLabel = kandidat grid tile
+        local counts = {}
+        for _, o in ipairs(PlayerGui:GetDescendants()) do
+            if o:IsA("ImageLabel") and o.Parent and o.Parent:IsA("GuiObject") then
+                counts[o.Parent] = (counts[o.Parent] or 0) + 1
+            end
+        end
+        local list = {}
+        for par, n in pairs(counts) do
+            if n >= 15 then list[#list + 1] = { par = par, n = n } end
+        end
+        table.sort(list, function(a, b) return a.n > b.n end)
+        for i = 1, math.min(5, #list) do
+            local par = list[i].par
+            local first
+            for _, c in ipairs(par:GetChildren()) do
+                if c:IsA("ImageLabel") then first = c break end
+            end
+            log(("Kandidat grid tile #%d: %s [%d ImageLabel] pos=%d,%d size=%dx%d"):format(i, short(par), list[i].n,
+                par.AbsolutePosition.X, par.AbsolutePosition.Y, par.AbsoluteSize.X, par.AbsoluteSize.Y))
+            if first then
+                log(("   contoh anak: %s pos=%d,%d size=%dx%d"):format(first.Name, first.AbsolutePosition.X,
+                    first.AbsolutePosition.Y, first.AbsoluteSize.X, first.AbsoluteSize.Y))
+            end
+        end
+        -- pohon GameGui (maks 3 tingkat, 100 baris)
+        local gg = PlayerGui:FindFirstChild("GameGui")
+        if gg then
+            local lines = 0
+            local function dump(o, depth)
+                if depth > 3 then return end
+                for _, c in ipairs(o:GetChildren()) do
+                    if lines >= 100 then return end
+                    lines += 1
+                    local extra = ""
+                    if c:IsA("GuiObject") then
+                        extra = (" pos=%d,%d size=%dx%d"):format(c.AbsolutePosition.X, c.AbsolutePosition.Y,
+                            c.AbsoluteSize.X, c.AbsoluteSize.Y)
+                    end
+                    log(string.rep("  ", depth) .. "GameGui/" .. c.Name .. " [" .. c.ClassName .. "]" .. extra
+                        .. " anak=" .. #c:GetChildren())
+                    dump(c, depth + 1)
+                end
+            end
+            dump(gg, 1)
+        end
+        log("== AKHIR DIAGNOSA ==")
+    end
+
     -- Diagnosa kontainer tile (untuk memetakan tile -> layar)
     function D.viewDiag()
         local gg = PlayerGui:FindFirstChild("GameGui")
@@ -11672,6 +11742,7 @@ do (function()
                 end
             end
         end
+        if not (tiles and pv) then D.deepDiag() end
     end
 
     -- Cadangan getView: ukuran tile dari GuiObject mana pun di dalam Tiles
