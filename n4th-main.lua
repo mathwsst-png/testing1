@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-08-autobox-rec2"
+Session.Build = "2026-12-09-autobox-rec3"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -11423,7 +11423,12 @@ do
     end)
 
     -- Perekam remote: untuk mempelajari cara game memproses Donation Box (wrench -> Give Gift -> pilih item)
-    local Rec = { On = false, Log = {}, Count = {}, Hooks = {} }
+    local Rec = { On = false, Log = {}, Count = {}, Hooks = {}, T0 = 0 }
+    Rec.Skip = {
+        M8pbVyxUkO = true, ByteNetUnreliable = true, CgWatch = true,
+        ["Fn Hud.rideGaits"] = true, ["Fn Hud.blocked"] = true, ["Fn World.crystalTint"] = true,
+        ["Fn World.needsWay"] = true, ["Fn World.builderOk"] = true, ["Fn World.treeNear"] = true,
+    }
     Session.BoxRec = Rec
     local function fmt(v, depth)
         depth = depth or 0
@@ -11440,20 +11445,28 @@ do
             return "{" .. table.concat(parts, ", ") .. "}"
         end
         if t == "Instance" then return "<" .. v.ClassName .. " " .. v.Name .. ">" end
+        if t == "buffer" then
+            local okb, raw = pcall(buffer.tostring, v)
+            if not okb then return "buffer?" end
+            local hex = raw:sub(1, 48):gsub(".", function(ch) return ("%02x"):format(ch:byte()) end)
+            return ("buf[%d]=%s%s"):format(#raw, hex, #raw > 48 and ".." or "")
+        end
         return tostring(v)
     end
     local function record(kind, remote, ...)
         if not Rec.On then return end
         local ok, name = pcall(function() return remote:GetFullName() end)
         name = ok and name or tostring(remote)
+        local short = name:gsub("^ReplicatedStorage%.", "")
+        if Rec.Skip[short] or Rec.Skip[kind .. " " .. short] then return end -- gerak / fungsi yang berisik diabaikan
         local c = (Rec.Count[name] or 0) + 1
         Rec.Count[name] = c
-        if c > 25 then return end -- remote yang sering terkirim (gerak dll.) diabaikan
+        if c > 400 then return end
         local args = table.pack(...)
         local parts = {}
         for i = 1, args.n do parts[i] = fmt(args[i]) end
-        Rec.Log[#Rec.Log + 1] = ("%s %s(%s)"):format(kind, name:gsub("^ReplicatedStorage%.", ""), table.concat(parts, ", "))
-        while #Rec.Log > 150 do table.remove(Rec.Log, 3) end
+        Rec.Log[#Rec.Log + 1] = ("[%.1f] %s %s(%s)"):format(os.clock() - Rec.T0, kind, short, table.concat(parts, ", "))
+        while #Rec.Log > 400 do table.remove(Rec.Log, 3) end
     end
     local function recStart()
         if Rec.Hooks.fire then return true end
@@ -11498,7 +11511,7 @@ do
         end
         -- bungkus fungsi client game (Hud / World / Inv / Menu) supaya kelihatan fungsi mana yang dipanggil
         Rec.Wrapped = Rec.Wrapped or {}
-        for tname, t in pairs({ Hud = Refs.Hud, World = Refs.World, Inv = Refs.Inv, Menu = Refs.Menu }) do
+        for tname, t in pairs(Refs) do
             if type(t) == "table" then
                 for k, f in pairs(t) do
                     if type(k) == "string" and type(f) == "function" then
@@ -11539,6 +11552,7 @@ do
                         return
                     end
                     table.clear(Rec.Log); table.clear(Rec.Count)
+                    Rec.T0 = os.clock()
                     local names = {}
                     pcall(function()
                         for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
