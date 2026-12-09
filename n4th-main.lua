@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec5"
+Session.Build = "2026-12-09-autobox-rec6"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -11544,6 +11544,49 @@ do
                 local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
                 if clip then pcall(clip, text) notify("Rekam", "Log disalin (" .. #Rec.Log .. " baris)", 3)
                 else notify("Rekam", "Tidak ada clipboard, lihat console F9", 4) end
+            end,
+        })
+    end)
+
+    -- Dump UI yang sedang tampil (untuk mempelajari dialog Donation Box dan daftar pilih item)
+    safe(function()
+        controls:Button({
+            Title = "Dump UI game yang tampil",
+            Desc = "Buka dialog / daftar item di game, lalu tekan ini. Menyalin tombol & teks yang terlihat ke clipboard.",
+            Callback = function()
+                local lines = {}
+                local function conns(d)
+                    if type(getconnections) ~= "function" then return "" end
+                    local t = {}
+                    for _, ev in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
+                        local ok, c = pcall(function() return getconnections(d[ev]) end)
+                        if ok and type(c) == "table" and #c > 0 then t[#t + 1] = ev .. ":" .. #c end
+                    end
+                    return table.concat(t, ",")
+                end
+                for _, d in ipairs(PlayerGui:GetDescendants()) do
+                    if #lines >= 250 then break end
+                    if d:IsA("GuiObject") and d.Visible then
+                        local vis, p = true, d.Parent
+                        while p and p ~= PlayerGui do
+                            if (p:IsA("GuiObject") and not p.Visible) or (p:IsA("ScreenGui") and not p.Enabled) then vis = false break end
+                            p = p.Parent
+                        end
+                        if vis then
+                            local isBtn = d:IsA("TextButton") or d:IsA("ImageButton")
+                            local txt = (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) and d.Text or ""
+                            if isBtn or txt ~= "" then
+                                local path = d:GetFullName():gsub("^.-PlayerGui%.", "")
+                                lines[#lines + 1] = ("%s %s | text=%q | %s"):format(d.ClassName, path, tostring(txt):sub(1, 50), isBtn and conns(d) or "")
+                            end
+                        end
+                    end
+                end
+                local text = #lines > 0 and table.concat(lines, "\n") or "(tidak ada)"
+                print("[n4th] Dump UI:\n" .. text)
+                local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+                if clip then pcall(clip, text) notify("Dump UI", "Disalin (" .. #lines .. " baris)", 3)
+                else notify("Dump UI", "Tidak ada clipboard, lihat console F9", 4) end
             end,
         })
     end)
