@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec3"
+Session.Build = "2026-12-09-autobox-rec4"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -11509,23 +11509,8 @@ do
                 Rec.Hooks.nc = { fn = nil, old = oldNc, meta = true }
             end)
         end
-        -- bungkus fungsi client game (Hud / World / Inv / Menu) supaya kelihatan fungsi mana yang dipanggil
-        Rec.Wrapped = Rec.Wrapped or {}
-        for tname, t in pairs(Refs) do
-            if type(t) == "table" then
-                for k, f in pairs(t) do
-                    if type(k) == "string" and type(f) == "function" then
-                        local okr = pcall(function()
-                            rawset(t, k, function(...)
-                                pcall(record, "Fn", { GetFullName = function() return tname .. "." .. k end }, ...)
-                                return f(...)
-                            end)
-                        end)
-                        if okr then Rec.Wrapped[#Rec.Wrapped + 1] = { t = t, k = k, f = f } end
-                    end
-                end
-            end
-        end
+        -- fungsi client game TIDAK dibungkus lagi (membuat klik Donation Box terblokir)
+        Rec.Wrapped = {}
         return true
     end
     Session.BoxRecStop = function()
@@ -11563,7 +11548,7 @@ do
                     end)
                     table.sort(names)
                     Rec.Log[1] = "REMOTE TERSEDIA: " .. table.concat(names, ", ")
-                    Rec.Log[2] = ("hook: fire=%s ncall=%s fn=%d"):format(tostring(Rec.Hooks.fire ~= nil), tostring(Rec.Hooks.nc ~= nil), #(Rec.Wrapped or {}))
+                    Rec.Log[2] = ("hook: fire=%s ncall=%s fn=%d"):format(tostring(Rec.Hooks.fire ~= nil), tostring(Rec.Hooks.nc ~= nil), 0)
                 end
                 Rec.On = on and true or false
             end,
