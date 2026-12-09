@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix39"
+Session.Build = "2026-12-09-donasi-fix40"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10297,7 +10297,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix39 | Tester",
+    Author = "v6.7.21-fix40 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11290,13 +11290,55 @@ end)() end
 -- Pilih satu item di backpack (seed / block / bg apa saja). Begitu jumlahnya mencapai 200,
 -- langsung dimasukkan ke box. Tujuan (dropdown): "Donation Box (Net)" = kirim lewat Net.donation ke Donation Box terdekat
 -- (jalan sendiri, pindah box kalau ditolak/penuh), atau "Display Box (drop)" = drop di posisi karakter (berdiri di dekat Display Box).
-Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0, Mode = "donation", At = 200 }
+Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0, Mode = "donation", At = 200, Scope = "one", Skip = {} }
 do (function()
     local BoxDrop = Session.BoxDrop
     local NONE = "(belum dipilih)"
     -- playerState & dropItems adalah local di bagian lain file (di luar scope blok ini): ambil lewat Session
     local function playerState() return Session.playerState and Session.playerState() or nil end
     local function dropItems(...) return Session.dropItems(...) end
+
+    -- Cakupan donasi (hanya Donation Box): "one" = satu item pilihan, "seed", "block" (block + BG), "all"
+    local SCOPE_LABEL = { one = "Satu item", seed = "Semua seed", block = "Semua block & BG", all = "Semua seed + block + BG" }
+    local NO_DONATE = { [242] = true, [1796] = true, [7188] = true } -- World/Diamond/Blue Gem Lock: tidak pernah didonasikan
+    local function donatable(id)
+        local it = ItemDB[id]
+        if not it or NO_DONATE[id] then return false end
+        if it.kind == "tool" or it.kind == "cloth" or it.kind == "clothes" or it.kind == "consumable" then return false end
+        if it.lock or it.area then return false end
+        return true
+    end
+    local function targets()
+        if BoxDrop.Scope == "one" then return BoxDrop.Item and { BoxDrop.Item } or {} end
+        local list, seen = {}, {}
+        if Refs.Inv then
+            for _, slot in ipairs(Refs.Inv.slots) do
+                local id = slot.id
+                if type(id) == "number" and not seen[id] and (slot.n or 0) > 0 then
+                    seen[id] = true
+                    if donatable(id) then
+                        local seed = ItemDB[id].kind == "seed"
+                        if BoxDrop.Scope == "all" or (BoxDrop.Scope == "seed" and seed) or (BoxDrop.Scope == "block" and not seed) then
+                            list[#list + 1] = id
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(list)
+        return list
+    end
+    local function itemLine()
+        local need = BoxDrop.Mode == "display" and 200 or BoxDrop.At
+        if BoxDrop.Mode == "display" or BoxDrop.Scope == "one" then
+            return BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/" .. need) or "belum dipilih"
+        end
+        local ready = 0
+        for _, id in ipairs(targets()) do
+            if invCount(id) >= need then ready += 1 end
+        end
+        return (SCOPE_LABEL[BoxDrop.Scope] or "?") .. " (siap donasi: " .. ready .. " item)"
+    end
 
     local function boxLabels()
         local out, selectedLabel = {}, NONE
@@ -11328,7 +11370,7 @@ do (function()
     end
 
     local function startError()
-        if not BoxDrop.Item then return "Pilih item dulu" end
+        if (BoxDrop.Mode == "display" or BoxDrop.Scope == "one") and not BoxDrop.Item then return "Pilih item dulu" end
         if not Refs.World or not Refs.Inv or not playerState() then return "Masuk world dan hubungkan referensi game dulu" end
         return nil
     end
@@ -11358,9 +11400,8 @@ do (function()
         end
     end
 
-    local function donateToBox()
+    local function donateToBox(id)
         BoxDrop.Busy = true
-        local id = BoxDrop.Item
         local failure, exhausted
         local ok, err = pcall(function()
             local D = Session.Donate
@@ -11373,6 +11414,7 @@ do (function()
         end)
         if not ok then failure = tostring(err) end
         BoxDrop.Busy = false
+        if failure and not exhausted then BoxDrop.Skip[id] = os.clock() + 30 end -- item bermasalah dilewati sebentar
         BoxDrop.NextTry = os.clock() + (exhausted and 10 or failure and 2 or 0.3)
         if exhausted then
             BoxDrop.Status = "Semua Donation Box penuh/menolak, menunggu"
@@ -11472,6 +11514,24 @@ do (function()
     end)
 
     safe(function()
+        controls:Dropdown({
+            Title = "Cakupan item (Donation Box)",
+            Desc = "Satu item = hanya yang dipilih di atas. Pilihan lain: semua seed / block & BG di tas yang mencapai jumlah batas langsung didonasikan. Lock dan tool tidak pernah didonasikan.",
+            Values = { "Satu item", "Semua seed", "Semua block & BG", "Semua seed + block + BG" },
+            Value = "Satu item",
+            Callback = function(option)
+                if type(option) == "table" then option = option[1] end
+                option = tostring(option or "")
+                if option:find("seed + block", 1, true) then BoxDrop.Scope = "all"
+                elseif option:find("Semua seed", 1, true) then BoxDrop.Scope = "seed"
+                elseif option:find("block", 1, true) then BoxDrop.Scope = "block"
+                else BoxDrop.Scope = "one" end
+                BoxDrop.NextTry = 0
+            end,
+        })
+    end)
+
+    safe(function()
         addNumber(controls, {
             Title = "Donasi kalau jumlah >=",
             Desc = "Hanya untuk Donation Box. 200 = tunggu penuh 1 stack. Turunkan (mis. 5) untuk tes. Jumlah yang dikirim sama dengan angka ini.",
@@ -11500,10 +11560,14 @@ do (function()
                     local reason = startError()
                     if reason then BoxDrop.Status = reason return end
                     local need = BoxDrop.Mode == "display" and 200 or BoxDrop.At
-                    if invCount(BoxDrop.Item) >= need then
-                        if BoxDrop.Mode == "display" then dropToBox() else donateToBox() end
+                    if BoxDrop.Mode == "display" then
+                        if invCount(BoxDrop.Item) >= need then dropToBox() else BoxDrop.Status = "Menunggu item mencapai " .. need end
                     else
-                        BoxDrop.Status = "Menunggu item mencapai " .. need
+                        local pick
+                        for _, id in ipairs(targets()) do
+                            if invCount(id) >= need and (BoxDrop.Skip[id] or 0) <= os.clock() then pick = id break end
+                        end
+                        if pick then donateToBox(pick) else BoxDrop.Status = "Menunggu item mencapai " .. need end
                     end
                 end)
                 if not ok then
@@ -11526,7 +11590,7 @@ do (function()
             BoxDrop.Block = table.concat(block, ", ")
             local text = table.concat({
                 I18N.T(BoxDrop.Status),
-                "Item: " .. (BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/" .. (BoxDrop.Mode == "display" and 200 or BoxDrop.At)) or "belum dipilih"),
+                "Item: " .. itemLine(),
                 "Tujuan: " .. (BoxDrop.Mode == "display" and "Display Box (drop)" or "Donation Box (Net)"),
                 "Build: " .. tostring(Session.Build),
                 "Aktif: " .. (BoxDrop.On and "ya" or "tidak") .. (BoxDrop.Dbg and (" | " .. BoxDrop.Dbg) or ""),
@@ -11543,7 +11607,7 @@ do (function()
     end)
 end)() end
 
--- ===== TAB: AUTO DONASI (tahap 1: tes deteksi hotbar, fist -> wrench) =====
+-- ===== MESIN DONASI (dipakai Auto Box; tab tes donasi sudah dihapus) =====
 Session.Donate = { Log = {}, Busy = false, Status = "-" }
 do (function()
     local D = Session.Donate
@@ -11560,114 +11624,6 @@ do (function()
             end)
         end
     end
-    local function short(o)
-        return (o:GetFullName():gsub("^Players%.[^%.]+%.", ""))
-    end
-
-    -- Cari baris hotbar: deretan tombol persegi yang sejajar, urut dari kiri
-    function D.hotbar()
-        local rows = {}
-        for _, o in ipairs(PlayerGui:GetDescendants()) do
-            if o:IsA("GuiButton") and AutoPlace.guiVisible(o)
-                and not o:FindFirstAncestor("ChatGui") and not o:FindFirstAncestor("Tiles")
-                and not o:FindFirstAncestor("PlayerView") and not o:FindFirstAncestor("MenuGui") then
-                local s, p = o.AbsoluteSize, o.AbsolutePosition
-                if s.X >= 30 and s.X <= 140 and math.abs(s.X - s.Y) <= 6 then
-                    local placed = false
-                    for _, r in ipairs(rows) do
-                        if math.abs(r.y - p.Y) <= 4 and math.abs(r.w - s.X) <= 4 then
-                            r.list[#r.list + 1] = o
-                            placed = true
-                            break
-                        end
-                    end
-                    if not placed then rows[#rows + 1] = { y = p.Y, w = s.X, list = { o } } end
-                end
-            end
-        end
-        local best
-        for _, r in ipairs(rows) do
-            if #r.list >= 3 and (not best or #r.list > #best.list
-                or (#r.list == #best.list and r.y > best.y)) then
-                best = r
-            end
-        end
-        if not best then return nil end
-        table.sort(best.list, function(a, b) return a.AbsolutePosition.X < b.AbsolutePosition.X end)
-        return best.list
-    end
-
-    -- Sidik jari tampilan slot (gambar, teks, visibilitas anak)
-    function D.sig(btn)
-        local t = {}
-        if btn:IsA("ImageButton") then
-            t[#t + 1] = "self:" .. tostring(btn.Image) .. tostring(btn.ImageRectOffset)
-        end
-        for _, o in ipairs(btn:GetDescendants()) do
-            if o:IsA("ImageLabel") or o:IsA("ImageButton") then
-                t[#t + 1] = o.Name .. ":" .. tostring(o.Image) .. tostring(o.ImageRectOffset)
-                    .. tostring(o.ImageRectSize) .. tostring(o.Visible)
-            elseif o:IsA("TextLabel") or o:IsA("TextButton") then
-                t[#t + 1] = o.Name .. ":" .. tostring(o.Text)
-            elseif o:IsA("Frame") then
-                t[#t + 1] = o.Name .. ":" .. tostring(o.Visible)
-            end
-        end
-        return table.concat(t, "|")
-    end
-
-    -- Tekan slot 1 berulang sampai tampilannya berubah (fist -> wrench)
-    function D.testWrench()
-        if D.Busy then return false, "sedang berjalan" end
-        D.Busy = true
-        D.Log = {}
-        local ok, res, why = pcall(function()
-            local bar = D.hotbar()
-            if not bar then
-                log("Hotbar TIDAK ketemu (butuh minimal 3 tombol persegi sejajar)")
-                return false, "hotbar tidak ketemu"
-            end
-            log(("Hotbar ketemu: %d slot"):format(#bar))
-            for i, b in ipairs(bar) do
-                log(("  slot %d: %s | pos=%d,%d size=%dx%d"):format(i, short(b),
-                    b.AbsolutePosition.X, b.AbsolutePosition.Y, b.AbsoluteSize.X, b.AbsoluteSize.Y))
-            end
-            local slot1 = bar[1]
-            local sig0 = D.sig(slot1)
-            log("Sidik jari awal slot 1: " .. #sig0 .. " karakter")
-            for press = 1, 8 do
-                local cur = D.hotbar()
-                slot1 = cur and cur[1] or slot1
-                local clicked, how = AutoPlace.clickGui(slot1)
-                log(("Tekan #%d via %s (ok=%s)"):format(press, tostring(how), tostring(clicked)))
-                task.wait(0.5)
-                local after = D.hotbar()
-                local s1 = after and after[1] or slot1
-                local sig = D.sig(s1)
-                if sig ~= sig0 then
-                    log(("BERUBAH setelah %d kali tekan. Sidik jari baru: %d karakter"):format(press, #sig))
-                    log("Sidik jari lama: " .. sig0:sub(1, 300))
-                    log("Sidik jari baru: " .. sig:sub(1, 300))
-                    return true, press
-                end
-            end
-            log("Tampilan slot 1 TIDAK berubah setelah 8 kali tekan")
-            return false, "tidak berubah"
-        end)
-        D.Busy = false
-        if not ok then
-            log("ERROR: " .. tostring(res))
-            res, why = false, tostring(res)
-        end
-        local text = table.concat(D.Log, "\n")
-        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
-        if type(clip) == "function" then pcall(clip, text) end
-        D.Status = res and ("Berhasil: slot 1 berubah setelah " .. tostring(why) .. " tekan")
-            or ("Gagal: " .. tostring(why))
-        return res, why
-    end
-
-    -- ===== TAHAP 2: pastikan Wrench, cari Donation Box terdekat, klik =====
     function D.player()
         if not Refs.State then return nil end
         local ok, s = pcall(Refs.State)
@@ -11675,23 +11631,27 @@ do (function()
         return nil
     end
 
-    -- Pastikan slot 1 = Wrench. Asumsi: kalau belum pernah dites, slot 1 sedang Fist.
-    function D.ensureWrench()
-        local bar = D.hotbar()
-        if not bar then return false, "hotbar tidak ketemu" end
-        local sig = D.sig(bar[1])
-        if D.WrenchSig and sig == D.WrenchSig then
-            log("Slot 1 sudah Wrench (sidik jari cocok)")
-            return true
+    local function ser(v, depth)
+        depth = depth or 0
+        local t = typeof(v)
+        if t == "string" then return ("%q"):format(#v > 60 and (v:sub(1, 60) .. "...") or v) end
+        if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
+        if t == "Vector2" or t == "Vector3" then return t .. "(" .. tostring(v) .. ")" end
+        if t == "Instance" then
+            local okN, nm = pcall(function() return v:GetFullName() end)
+            return "Instance<" .. (okN and nm or "?") .. ">"
         end
-        AutoPlace.clickGui(bar[1])
-        task.wait(0.5)
-        local after = D.hotbar()
-        local sig2 = after and D.sig(after[1]) or sig
-        if sig2 == sig then return false, "slot 1 tidak berubah" end
-        D.WrenchSig = sig2
-        log("Slot 1 ditekan, sidik jari Wrench disimpan")
-        return true
+        if t == "table" then
+            if depth >= 3 then return "{...}" end
+            local parts, n = {}, 0
+            for k, val in pairs(v) do
+                n += 1
+                if n > 12 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = "[" .. ser(k, depth + 1) .. "]=" .. ser(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        return t .. "<" .. tostring(v) .. ">"
     end
 
     -- Semua Donation Box di world (nama item mengandung "donation")
@@ -11721,668 +11681,7 @@ do (function()
         return list
     end
 
-    -- Diagnosa mendalam: cari di mana UI dunia berada sekarang
-    function D.deepDiag()
-        log("== DIAGNOSA STRUKTUR UI ==")
-        for _, g in ipairs(PlayerGui:GetChildren()) do
-            if g:IsA("ScreenGui") then
-                log(("ScreenGui %s enabled=%s anak=%d"):format(g.Name, tostring(g.Enabled), #g:GetChildren()))
-            end
-        end
-        local want = { Tiles = true, PlayerView = true, Camera = true, NameTag = true, World = true, Map = true, Grid = true }
-        local found = 0
-        for _, o in ipairs(PlayerGui:GetDescendants()) do
-            if want[o.Name] and found < 25 then
-                found += 1
-                local extra = ""
-                if o:IsA("GuiObject") then
-                    extra = (" pos=%d,%d size=%dx%d"):format(o.AbsolutePosition.X, o.AbsolutePosition.Y,
-                        o.AbsoluteSize.X, o.AbsoluteSize.Y)
-                end
-                log("Nama cocok: " .. short(o) .. " [" .. o.ClassName .. "]" .. extra .. " anak=" .. #o:GetChildren())
-            end
-        end
-        -- kontainer dengan banyak ImageLabel = kandidat grid tile
-        local counts = {}
-        for _, o in ipairs(PlayerGui:GetDescendants()) do
-            if o:IsA("ImageLabel") and o.Parent and o.Parent:IsA("GuiObject") then
-                counts[o.Parent] = (counts[o.Parent] or 0) + 1
-            end
-        end
-        local list = {}
-        for par, n in pairs(counts) do
-            if n >= 15 then list[#list + 1] = { par = par, n = n } end
-        end
-        table.sort(list, function(a, b) return a.n > b.n end)
-        for i = 1, math.min(5, #list) do
-            local par = list[i].par
-            local first
-            for _, c in ipairs(par:GetChildren()) do
-                if c:IsA("ImageLabel") then first = c break end
-            end
-            log(("Kandidat grid tile #%d: %s [%d ImageLabel] pos=%d,%d size=%dx%d"):format(i, short(par), list[i].n,
-                par.AbsolutePosition.X, par.AbsolutePosition.Y, par.AbsoluteSize.X, par.AbsoluteSize.Y))
-            if first then
-                log(("   contoh anak: %s pos=%d,%d size=%dx%d"):format(first.Name, first.AbsolutePosition.X,
-                    first.AbsolutePosition.Y, first.AbsoluteSize.X, first.AbsoluteSize.Y))
-            end
-        end
-        -- pohon GameGui (maks 3 tingkat, 100 baris)
-        local gg = PlayerGui:FindFirstChild("GameGui")
-        if gg then
-            local lines = 0
-            local function dump(o, depth)
-                if depth > 3 then return end
-                for _, c in ipairs(o:GetChildren()) do
-                    if lines >= 100 then return end
-                    lines += 1
-                    local extra = ""
-                    if c:IsA("GuiObject") then
-                        extra = (" pos=%d,%d size=%dx%d"):format(c.AbsolutePosition.X, c.AbsolutePosition.Y,
-                            c.AbsoluteSize.X, c.AbsoluteSize.Y)
-                    end
-                    log(string.rep("  ", depth) .. "GameGui/" .. c.Name .. " [" .. c.ClassName .. "]" .. extra
-                        .. " anak=" .. #c:GetChildren())
-                    dump(c, depth + 1)
-                end
-            end
-            dump(gg, 1)
-        end
-        log("== AKHIR DIAGNOSA ==")
-    end
-
-    -- Diagnosa kontainer tile (untuk memetakan tile -> layar)
-    function D.viewDiag()
-        local gg = PlayerGui:FindFirstChild("GameGui")
-        local world = gg and gg:FindFirstChild("World")
-        local cam = world and world:FindFirstChild("Camera")
-        local tiles = cam and cam:FindFirstChild("Tiles")
-        local pv = cam and cam:FindFirstChild("PlayerView")
-        log(("View: GameGui=%s World=%s Camera=%s Tiles=%s PlayerView=%s"):format(
-            tostring(gg ~= nil), tostring(world ~= nil), tostring(cam ~= nil), tostring(tiles ~= nil), tostring(pv ~= nil)))
-        if gg then
-            local sg = gg:IsA("ScreenGui") and gg or gg:FindFirstAncestorWhichIsA("ScreenGui")
-            log("  GameGui IgnoreGuiInset=" .. tostring(sg and sg.IgnoreGuiInset))
-        end
-        if pv then
-            log(("  PlayerView [%s] pos=%d,%d size=%dx%d"):format(pv.ClassName,
-                pv.AbsolutePosition.X, pv.AbsolutePosition.Y, pv.AbsoluteSize.X, pv.AbsoluteSize.Y))
-        end
-        if tiles then
-            local kids = tiles:GetChildren()
-            log(("  Tiles [%s] anak=%d pos=%d,%d size=%dx%d"):format(tiles.ClassName, #kids,
-                tiles.AbsolutePosition.X, tiles.AbsolutePosition.Y, tiles.AbsoluteSize.X, tiles.AbsoluteSize.Y))
-            for i = 1, math.min(4, #kids) do
-                local k = kids[i]
-                if k:IsA("GuiObject") then
-                    log(("    anak %d: %s [%s] pos=%d,%d size=%dx%d"):format(i, k.Name, k.ClassName,
-                        k.AbsolutePosition.X, k.AbsolutePosition.Y, k.AbsoluteSize.X, k.AbsoluteSize.Y))
-                else
-                    log(("    anak %d: %s [%s]"):format(i, k.Name, k.ClassName))
-                end
-            end
-        end
-    end
-
-    -- Cadangan getView: ukuran tile dari GuiObject mana pun di dalam Tiles
-    function D.altView()
-        local gg = PlayerGui:FindFirstChild("GameGui")
-        local world = gg and gg:FindFirstChild("World")
-        local cam = world and world:FindFirstChild("Camera")
-        local tiles = cam and cam:FindFirstChild("Tiles")
-        local pv = cam and cam:FindFirstChild("PlayerView")
-        if not (tiles and pv) then return nil end
-        for _, o in ipairs(tiles:GetDescendants()) do
-            if o:IsA("GuiObject") and o.AbsoluteSize.X > 4 and o.AbsoluteSize.X == o.AbsoluteSize.Y then
-                return { tiles = tiles, pv = pv, ts = o.AbsoluteSize.X }
-            end
-        end
-        return nil
-    end
-
-    -- Nama UI diacak, jadi kontainer tile dicari dari jumlah ImageLabel terbanyak
-    function D.tileContainer()
-        local gg = PlayerGui:FindFirstChild("GameGui")
-        if not gg then return nil end
-        local counts = {}
-        for _, o in ipairs(gg:GetDescendants()) do
-            if o:IsA("ImageLabel") and o.Parent then counts[o.Parent] = (counts[o.Parent] or 0) + 1 end
-        end
-        local best, bn
-        for par, n in pairs(counts) do
-            if n >= 200 and (not bn or n > bn) then best, bn = par, n end
-        end
-        return best, bn
-    end
-
-    -- Frame dunia terbesar di bawah GameGui (pusat = posisi pemain di layar)
-    function D.worldFrame()
-        local gg = PlayerGui:FindFirstChild("GameGui")
-        local best, area
-        if gg then
-            for _, c in ipairs(gg:GetChildren()) do
-                if c:IsA("GuiObject") then
-                    local a = c.AbsoluteSize.X * c.AbsoluteSize.Y
-                    if not area or a > area then best, area = c, a end
-                end
-            end
-        end
-        return best
-    end
-
-    -- Cari label tile Donation Box lewat posisi sprite di atlas, pilih yang terdekat dengan pemain
-    function D.atlasPoint(box0, item)
-        local par, n = D.tileContainer()
-        if not par then
-            log("Kontainer tile (>=200 ImageLabel) TIDAK ketemu")
-            return nil
-        end
-        log(("Kontainer tile: %s [%d ImageLabel]"):format(short(par), n))
-        local sizes, samples = {}, 0
-        local tx, ty = item and item.tx, item and item.ty
-        local matches, rectKinds = {}, {}
-        for _, c in ipairs(par:GetChildren()) do
-            if c:IsA("ImageLabel") then
-                local key = ("%dx%d"):format(c.AbsoluteSize.X, c.AbsoluteSize.Y)
-                sizes[key] = (sizes[key] or 0) + 1
-                if samples < 4 and c.AbsoluteSize.X > 0 and c.AbsoluteSize.X <= 200 then
-                    samples += 1
-                    log(("  contoh: %s pos=%d,%d size=%dx%d rectOff=%d,%d rectSize=%d,%d vis=%s img=%s"):format(
-                        c.Name, c.AbsolutePosition.X, c.AbsolutePosition.Y, c.AbsoluteSize.X, c.AbsoluteSize.Y,
-                        c.ImageRectOffset.X, c.ImageRectOffset.Y, c.ImageRectSize.X, c.ImageRectSize.Y,
-                        tostring(c.Visible), tostring(c.Image):sub(1, 40)))
-                end
-                local rs, ro = c.ImageRectSize, c.ImageRectOffset
-                if tx and ty and rs.X > 0 and c.Visible and c.AbsoluteSize.X > 0 and c.AbsoluteSize.X <= 200
-                    and ro.X == tx * rs.X and ro.Y == ty * rs.Y then
-                    matches[#matches + 1] = c
-                end
-            end
-        end
-        local list = {}
-        for k, v in pairs(sizes) do list[#list + 1] = { k = k, v = v } end
-        table.sort(list, function(a, b) return a.v > b.v end)
-        for i = 1, math.min(4, #list) do log(("  ukuran umum #%d: %s x%d"):format(i, list[i].k, list[i].v)) end
-        log(("Label cocok atlas (tx=%s, ty=%s): %d"):format(tostring(tx), tostring(ty), #matches))
-        if #matches == 0 then return nil end
-        local wf = D.worldFrame()
-        local cx, cy
-        if wf then
-            cx = wf.AbsolutePosition.X + wf.AbsoluteSize.X / 2
-            cy = wf.AbsolutePosition.Y + wf.AbsoluteSize.Y / 2
-            log(("Frame dunia: %s pos=%d,%d size=%dx%d pusat=%d,%d"):format(short(wf),
-                wf.AbsolutePosition.X, wf.AbsolutePosition.Y, wf.AbsoluteSize.X, wf.AbsoluteSize.Y, cx, cy))
-        else
-            local vp = workspace.CurrentCamera.ViewportSize
-            cx, cy = vp.X / 2, vp.Y / 2
-        end
-        -- posisi layar yang DIHARAPKAN untuk box target (pusat layar = pemain)
-        local pl = D.player()
-        local ts0 = matches[1].AbsoluteSize.X
-        local ex, ey = cx, cy
-        if pl then
-            ex = cx + (box0.x + 0.5 - pl.x) * ts0
-            ey = cy + (box0.y + 0.5 - (pl.y - 0.475)) * ts0
-        end
-        log(("Posisi harapan box (%d,%d): layar %d,%d"):format(box0.x, box0.y, ex, ey))
-        local best, bd
-        for i, c in ipairs(matches) do
-            local mx = c.AbsolutePosition.X + c.AbsoluteSize.X / 2
-            local my = c.AbsolutePosition.Y + c.AbsoluteSize.Y / 2
-            local d = math.sqrt((mx - ex) ^ 2 + (my - ey) ^ 2)
-            log(("  cocok #%d: pusat=%d,%d jarak ke harapan=%d"):format(i, mx, my, d))
-            if not bd or d < bd then best, bd = c, d end
-        end
-        if bd > ts0 * 0.35 then
-            -- box terisi memakai sprite lain, jadi tidak ikut cocok atlas. Tampilkan sprite
-            -- yang sebenarnya ada di posisi harapan, lalu klik posisi harapan itu langsung.
-            log(("Tidak ada label cocok atlas di posisi harapan (terdekat %d px) - kemungkinan box terisi, sprite lain"):format(bd))
-            local seen = 0
-            for _, c in ipairs(par:GetChildren()) do
-                if seen < 8 and c:IsA("ImageLabel") and c.Visible and c.AbsoluteSize.X > 0 and c.AbsoluteSize.X <= 200 then
-                    local mx = c.AbsolutePosition.X + c.AbsoluteSize.X / 2
-                    local my = c.AbsolutePosition.Y + c.AbsoluteSize.Y / 2
-                    if math.abs(mx - ex) < ts0 * 0.4 and math.abs(my - ey) < ts0 * 0.4 then
-                        seen += 1
-                        log(("  label di harapan: pusat=%d,%d rectOff=%d,%d rectSize=%d,%d (tx=%s,ty=%s)"):format(
-                            mx, my, c.ImageRectOffset.X, c.ImageRectOffset.Y, c.ImageRectSize.X, c.ImageRectSize.Y,
-                            tostring(c.ImageRectSize.X > 0 and c.ImageRectOffset.X / c.ImageRectSize.X or "?"),
-                            tostring(c.ImageRectSize.Y > 0 and c.ImageRectOffset.Y / c.ImageRectSize.Y or "?")))
-                    end
-                end
-            end
-            return ex, ey, wf or par
-        end
-        local ts = best.AbsoluteSize.X
-        log(("Kalibrasi: seharusnya selisih tile (%.2f,%.2f), terukur di layar (%.2f,%.2f)"):format(
-            (ex - cx) / ts, (ey - cy) / ts,
-            (best.AbsolutePosition.X + ts / 2 - cx) / ts, (best.AbsolutePosition.Y + ts / 2 - cy) / ts))
-        return best.AbsolutePosition.X + best.AbsoluteSize.X / 2,
-            best.AbsolutePosition.Y + best.AbsoluteSize.Y / 2, best
-    end
-
-    -- Posisi layar tengah tile (x,y)
-    function D.tileScreen(tx, ty)
-        local v = getView() or D.altView()
-        local s = D.player()
-        if not (v and s) then return nil end
-        local c = v.pv.AbsolutePosition + v.pv.AbsoluteSize / 2
-        local px = c.X + (tx + 0.5 - s.x) * v.ts
-        local py = c.Y + (ty + 0.5 - (s.y - 0.475)) * v.ts
-        return px, py, v.pv
-    end
-
-    function D.clickAt(px, py, pv)
-        local sg = pv:FindFirstAncestorWhichIsA("ScreenGui")
-        local inset = game:GetService("GuiService"):GetGuiInset()
-        local y = py + ((sg and sg.IgnoreGuiInset) and 0 or inset.Y)
-        local errs = {}
-        local function try(name, fn)
-            local ok, err = pcall(fn)
-            if ok then
-                log("  metode klik: " .. name)
-                return true
-            end
-            errs[#errs + 1] = name .. ": " .. tostring(err)
-            return false
-        end
-        -- 1) VIM tanpa SendMouseMoveEvent (yang itu butuh capability RobloxScript)
-        local vimOk = try("VIM tombol saja", function()
-            local vim = game:GetService("VirtualInputManager")
-            vim:SendMouseButtonEvent(px, y, 0, true, game, 0)
-            task.wait(0.07)
-            vim:SendMouseButtonEvent(px, y, 0, false, game, 0)
-        end)
-        if vimOk then return true end
-        -- 2) fungsi mouse bawaan executor
-        if type(mousemoveabs) == "function" and (type(mouse1click) == "function" or type(mouse1press) == "function") then
-            local ok = try("mousemoveabs+mouse1click", function()
-                mousemoveabs(px, y)
-                task.wait(0.05)
-                if type(mouse1click) == "function" then
-                    mouse1click()
-                else
-                    mouse1press(); task.wait(0.07); mouse1release()
-                end
-            end)
-            if ok then return true end
-        end
-        -- 3) VirtualUser
-        local ok3 = try("VirtualUser", function()
-            VirtualUser:CaptureController()
-            VirtualUser:Button1Down(Vector2.new(px, y))
-            task.wait(0.07)
-            VirtualUser:Button1Up(Vector2.new(px, y))
-        end)
-        if ok3 then return true end
-        return false, table.concat(errs, " | ")
-    end
-
-    function D.snapshot()
-        local set = {}
-        for _, o in ipairs(PlayerGui:GetDescendants()) do
-            if o:IsA("GuiObject") and not o:FindFirstAncestor("ChatGui") and not o:FindFirstAncestor("Tiles")
-                and not o:FindFirstAncestor("PlayerView") and AutoPlace.guiVisible(o) then
-                set[o] = true
-            end
-        end
-        return set
-    end
-
-    -- ===== PEREKAM REMOTE: catat FireServer/InvokeServer saat kamu donasi manual =====
-    D.Rec = { on = false, lines = {}, last = nil, t0 = 0, per = {}, conns = {} }
-    local function ser(v, depth)
-        depth = depth or 0
-        local t = typeof(v)
-        if t == "string" then return ("%q"):format(#v > 60 and (v:sub(1, 60) .. "...") or v) end
-        if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
-        if t == "Vector2" or t == "Vector3" then return t .. "(" .. tostring(v) .. ")" end
-        if t == "Instance" then
-            local okN, nm = pcall(function() return v:GetFullName() end)
-            return "Instance<" .. (okN and nm or "?") .. ">"
-        end
-        if t == "table" then
-            if depth >= 3 then return "{...}" end
-            local parts, n = {}, 0
-            for k, val in pairs(v) do
-                n += 1
-                if n > 12 then parts[#parts + 1] = "..." break end
-                parts[#parts + 1] = "[" .. ser(k, depth + 1) .. "]=" .. ser(val, depth + 1)
-            end
-            return "{" .. table.concat(parts, ", ") .. "}"
-        end
-        return t .. "<" .. tostring(v) .. ">"
-    end
-    -- tag: "C>S" (FireServer/InvokeServer) atau "S>C" (OnClientEvent). Maks 15 baris per remote agar tidak spam.
-    local function recAdd(remote, tag, ...)
-        local R = D.Rec
-        if #R.lines >= 400 then return end
-        local rname = remote:GetFullName():gsub("^[%w_]+%.", "")
-        local key = tag .. rname
-        R.per[key] = (R.per[key] or 0) + 1
-        if R.per[key] > 15 then return end
-        local n = select("#", ...)
-        local args = {}
-        for i = 1, n do args[i] = ser((select(i, ...))) end
-        local sig = key .. "|" .. table.concat(args, ",")
-        if R.last and R.last.sig == sig then
-            R.last.count += 1
-            R.lines[R.last.idx] = R.last.text .. ("  (x%d)"):format(R.last.count)
-            return
-        end
-        local text = ("[+%.2fs] %s %s(%s)"):format(os.clock() - R.t0, tag, rname, table.concat(args, ", "))
-        R.lines[#R.lines + 1] = text
-        R.last = { sig = sig, count = 1, idx = #R.lines, text = text }
-    end
-    -- withInvoke=false (default): hanya FireServer + dengar OnClientEvent (tidak mengganggu panggilan yang menunggu balasan)
-    function D.recStart(withInvoke)
-        local R = D.Rec
-        if R.on then return false, "sudah merekam" end
-        if type(hookfunction) ~= "function" then return false, "executor tidak punya hookfunction" end
-        local okF, errF = pcall(function()
-            if not R.oldFire then
-                local ev = Instance.new("RemoteEvent")
-                R.evFn = ev.FireServer
-                R.oldFire = hookfunction(R.evFn, function(self, ...)
-                    if D.Rec.on and typeof(self) == "Instance" then pcall(recAdd, self, "C>S", ...) end
-                    return R.oldFire(self, ...)
-                end)
-                ev:Destroy()
-            end
-            if withInvoke and not R.oldInvoke then
-                local fn = Instance.new("RemoteFunction")
-                R.fnFn = fn.InvokeServer
-                R.oldInvoke = hookfunction(R.fnFn, function(self, ...)
-                    if D.Rec.on and typeof(self) == "Instance" then pcall(recAdd, self, "C>S(Invoke)", ...) end
-                    return R.oldInvoke(self, ...)
-                end)
-                fn:Destroy()
-            end
-        end)
-        if not okF then return false, "hook gagal: " .. tostring(errF) end
-        -- level modul Net (nama panggilan terbaca, bukan buffer): hanya di mode berisiko
-        if withInvoke and NetOk and type(Net) == "table" and not R.netHooked then
-            R.netOld = {}
-            local function wrap(label, fn)
-                if type(fn) ~= "function" then return end
-                local okW = pcall(function()
-                    local old
-                    old = hookfunction(fn, function(...)
-                        if D.Rec.on then pcall(recAdd, game, "NET " .. label, ...) end
-                        return old(...)
-                    end)
-                    R.netOld[#R.netOld + 1] = { fn = fn }
-                end)
-                return okW
-            end
-            wrap("call", Net.call)
-            for k, v in pairs(Net) do
-                if type(v) == "table" and type(v.send) == "function" then wrap(tostring(k) .. ".send", v.send) end
-            end
-            R.netHooked = true
-        end
-        -- server -> client: hanya mendengar, tidak mengubah apa pun
-        local nEv = 0
-        for _, o in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
-            if o:IsA("RemoteEvent") then
-                local okC, c = pcall(function()
-                    return o.OnClientEvent:Connect(function(...) if D.Rec.on then pcall(recAdd, o, "S>C", ...) end end)
-                end)
-                if okC and c then R.conns[#R.conns + 1] = c; nEv += 1 end
-            end
-        end
-        R.lines, R.last, R.per, R.t0, R.on = {}, nil, {}, os.clock(), true
-        return true, ("FireServer%s + dengar %d RemoteEvent"):format(withInvoke and " + InvokeServer" or "", nEv)
-    end
-    function D.recStop()
-        local R = D.Rec
-        if not R.on then return false, "tidak sedang merekam" end
-        R.on = false
-        for _, c in ipairs(R.conns) do pcall(function() c:Disconnect() end) end
-        R.conns = {}
-        -- lepas hook supaya game kembali normal (kalau executor punya restorefunction)
-        if type(restorefunction) == "function" then
-            if R.oldFire and R.evFn then pcall(restorefunction, R.evFn); R.oldFire = nil end
-            if R.oldInvoke and R.fnFn then pcall(restorefunction, R.fnFn); R.oldInvoke = nil end
-        end
-        if R.netHooked and type(restorefunction) == "function" then
-            for _, h in ipairs(R.netOld or {}) do pcall(restorefunction, h.fn) end
-            R.netOld, R.netHooked = nil, false
-        end
-        D.exportLines("remote_rekam.txt", ("== REKAMAN REMOTE: %d baris =="):format(#R.lines), R.lines)
-        return true, #R.lines
-    end
-
-    local function exportLines(fname, header, lines)
-        local out = { header }
-        for _, l in ipairs(lines) do out[#out + 1] = l end
-        local text = table.concat(out, "\n")
-        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
-        if type(clip) == "function" then pcall(clip, text) end
-        pcall(function()
-            if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("n4thOpus") then makefolder("n4thOpus") end
-            writefile("n4thOpus/" .. fname, text)
-        end)
-        print("[n4th][" .. fname .. "]\n" .. text)
-    end
-    D.exportLines = exportLines
-    -- Katalog modul Net (hanya MEMBACA nama; tidak memanggil apa pun)
-    function D.netCatalog()
-        if not (NetOk and type(Net) == "table") then return false, "modul Net tidak termuat" end
-        local L = {}
-        local function kv(t, indent, depth)
-            local keys = {}
-            for k in pairs(t) do keys[#keys + 1] = k end
-            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
-            for i, k in ipairs(keys) do
-                if i > 80 then L[#L + 1] = indent .. "... dipotong" break end
-                local v = t[k]
-                local tv = typeof(v)
-                if tv == "table" and depth < 1 then
-                    L[#L + 1] = ("%s%s: table"):format(indent, tostring(k))
-                    kv(v, indent .. "    ", depth + 1)
-                elseif tv == "function" then
-                    local info = ""
-                    if type(debug) == "table" and debug.info then
-                        local okI, nparams = pcall(debug.info, v, "a")
-                        if okI and nparams then info = " params=" .. tostring(nparams) end
-                    end
-                    L[#L + 1] = ("%s%s: function%s"):format(indent, tostring(k), info)
-                elseif tv == "table" then
-                    L[#L + 1] = ("%s%s: table"):format(indent, tostring(k))
-                else
-                    L[#L + 1] = ("%s%s: %s = %s"):format(indent, tostring(k), tv, ser(v, 2))
-                end
-            end
-        end
-        kv(Net, "  ", 0)
-        exportLines("net_katalog.txt", ("== KATALOG Net: %d baris =="):format(#L), L)
-        return true, #L
-    end
-
-    -- Detail jalur donasi di modul Net: isi CALLS.Donation, EVENTS.Donated/DonationFull (hanya membaca)
-    function D.netDetail()
-        if not (NetOk and type(Net) == "table") then return false, "modul Net tidak termuat" end
-        local L = {}
-        local function dump(label, v)
-            L[#L + 1] = ("%s = %s"):format(label, ser(v, 0))
-            if type(v) == "table" then
-                for k, val in pairs(v) do
-                    local line = ("    %s: %s"):format(tostring(k), typeof(val) == "function" and "function" or ser(val, 1))
-                    if #line > 300 then line = line:sub(1, 300) .. "..." end
-                    L[#L + 1] = line
-                end
-            end
-        end
-        local calls, events = Net.CALLS, Net.EVENTS
-        if type(calls) == "table" then
-            dump("CALLS.Donation", calls.Donation)
-            dump("CALLS.ItemPick", calls.ItemPick)
-        end
-        if type(events) == "table" then
-            dump("EVENTS.Donated", events.Donated)
-            dump("EVENTS.DonationFull", events.DonationFull)
-        end
-        for _, nm in ipairs({ "donation", "donAnswer", "donated", "donationFull", "take", "took", "drop" }) do
-            local ch = Net[nm]
-            if type(ch) == "table" then
-                local okL, ls = pcall(ch.getListeners)
-                L[#L + 1] = ("Net.%s: listener=%s"):format(nm, okL and (type(ls) == "table" and tostring(#ls) or tostring(ls)) or "?")
-            end
-        end
-        exportLines("net_donasi_detail.txt", ("== DETAIL DONASI Net: %d baris =="):format(#L), L)
-        return true, #L
-    end
-    -- Perekam kanal Net khusus donasi: hook send (nama field terbaca) + dengar balasan/event yang sudah didekode
-    function D.recStartNet()
-        local R = D.Rec
-        if R.on then return false, "sudah merekam" end
-        if not (NetOk and type(Net) == "table") then return false, "modul Net tidak termuat" end
-        if type(hookfunction) ~= "function" then return false, "executor tidak punya hookfunction" end
-        R.lines, R.last, R.per, R.t0 = {}, nil, {}, os.clock()
-        R.netOld = R.netOld or {}
-        local hooked, heard = {}, {}
-        for _, nm in ipairs({ "donation", "take", "drop", "ask", "cycle", "display", "feed" }) do
-            local ch = Net[nm]
-            if type(ch) == "table" and type(ch.send) == "function" then
-                local okW = pcall(function()
-                    local old
-                    old = hookfunction(ch.send, function(...)
-                        if D.Rec.on then pcall(recAdd, game, "NET C>S " .. nm .. ".send", ...) end
-                        return old(...)
-                    end)
-                    R.netOld[#R.netOld + 1] = { fn = ch.send }
-                end)
-                if okW then hooked[#hooked + 1] = nm end
-            end
-        end
-        for _, nm in ipairs({ "donAnswer", "donated", "donationFull", "took", "dropAdded", "dropTaken", "itemsGiven", "inventorySync", "answer", "bagAnswer" }) do
-            local ch = Net[nm]
-            if type(ch) == "table" and type(ch.listen) == "function" then
-                local okL = pcall(ch.listen, function(...)
-                    if D.Rec.on then pcall(recAdd, game, "NET S>C " .. nm, ...) end
-                end)
-                if okL then heard[#heard + 1] = nm end
-            end
-        end
-        R.netHooked, R.on = true, true
-        return true, ("hook send: %s | dengar: %s"):format(table.concat(hooked, ","), table.concat(heard, ","))
-    end
-
-    -- Tes 3: donasi LANGSUNG lewat Net.donation (tanpa UI, tanpa mouse). Format pesan dari hasil rekaman:
-    --   buka : { x, y, seq }
-    --   beri : { x, y, n, note = "", seq, give = <id item> }
-    -- Barang hanya dikirim kalau kamu mengisi getgenv().N4TH_DONATE_ID (dan N4TH_DONATE_N, default 1).
-    function D.testGive()
-        if D.Busy then return false, "sedang berjalan" end
-        D.Busy = true
-        D.Log = {}
-        local ok, res, why = pcall(function()
-            if not (NetOk and type(Net) == "table" and type(Net.donation) == "table" and type(Net.donation.send) == "function"
-                and type(Net.donAnswer) == "table" and type(Net.donAnswer.listen) == "function") then
-                return false, "Net.donation / Net.donAnswer tidak tersedia"
-            end
-            if not Refs.World then return false, "world belum terbaca" end
-            local boxes = D.findBoxes()
-            log(("Donation Box ditemukan: %d"):format(#boxes))
-            if #boxes == 0 then return false, "tidak ada Donation Box di world ini" end
-            local s0 = D.player()
-            if not s0 then return false, "karakter tidak terbaca" end
-            local cx, cy = s0.x, s0.y - 0.475
-            for _, b in ipairs(boxes) do b.d = math.sqrt((b.x + 0.5 - cx) ^ 2 + (b.y + 0.5 - cy) ^ 2) end
-            table.sort(boxes, function(a, b) return a.d < b.d end)
-            local box0 = boxes[1]
-            log(("Box terdekat (%d,%d) jarak %.1f"):format(box0.x, box0.y, box0.d))
-            local R = 2.5
-            if Refs.Hud and type(Refs.Hud.punchRange) == "function" then
-                local okR, r = pcall(Refs.Hud.punchRange)
-                if okR and type(r) == "number" and r > 0 then R = r end
-            end
-            if box0.d > R - 0.4 then
-                log(("Di luar jangkauan (%.1f > %.1f), jalan mendekat"):format(box0.d, R))
-                local walked = false
-                for _, dx in ipairs({ -1, 1, -2, 2, -3, 3 }) do
-                    if Auto.walkTo(box0.x + dx, box0.y, 15) then walked = true break end
-                end
-                if not walked then return false, "tidak bisa jalan ke dekat box" end
-                task.wait(0.4)
-            end
-            -- dengar balasan donAnswer (listener tidak bisa dilepas, jadi dipasang sekali saja)
-            D.GiveInbox = D.GiveInbox or {}
-            if not D.GiveListening then
-                D.GiveListening = pcall(Net.donAnswer.listen, function(msg)
-                    if type(msg) == "table" and msg.seq then D.GiveInbox[msg.seq] = msg end
-                end)
-            end
-            if not D.GiveListening then return false, "gagal memasang listener donAnswer" end
-            local function ask(tbl)
-                D.GiveSeq = (D.GiveSeq or 50000) + 1
-                local seq = D.GiveSeq
-                tbl.seq = seq
-                D.GiveInbox[seq] = nil
-                local okS, errS = pcall(Net.donation.send, tbl)
-                if not okS then return nil, "send gagal: " .. tostring(errS) end
-                local t0 = os.clock()
-                while os.clock() - t0 < 4 do
-                    if D.GiveInbox[seq] then return D.GiveInbox[seq] end
-                    task.wait(0.05)
-                end
-                return nil, "tidak ada balasan dalam 4 detik"
-            end
-            log("[langkah] buka box lewat Net (setara klik box)")
-            local r1, e1 = ask({ x = box0.x, y = box0.y })
-            if not r1 then return false, e1 end
-            log("  balasan: " .. ser(r1, 0))
-            local view = r1.view
-            if type(view) == "table" then
-                log(("  isi box: count=%s max=%s mine=%s each=%s owner=%s"):format(tostring(view.count), tostring(view.max),
-                    tostring(view.mine), tostring(view.each), tostring(view.owner)))
-                if type(view.gifts) == "table" then
-                    local gi = 0
-                    for k, g in pairs(view.gifts) do
-                        gi += 1
-                        if gi > 5 then log("  ... gifts dipotong 5") break end
-                        log(("  gifts[%s] = %s"):format(tostring(k), ser(g, 1)))
-                    end
-                end
-            end
-            local id = getgenv and getgenv().N4TH_DONATE_ID
-            local n = (getgenv and getgenv().N4TH_DONATE_N) or 1
-            if not id then
-                log("N4TH_DONATE_ID belum diisi: hanya tes buka box, tidak ada barang dikirim")
-                return true, "buka box OK"
-            end
-            local have = 0
-            if Refs.Inv and Refs.Inv.slots then
-                for _, sl in ipairs(Refs.Inv.slots) do
-                    if sl.id == id then have = have + (sl.n or 0) end
-                end
-            end
-            log(("[langkah] beri hadiah id=%s n=%s (punya %d)"):format(tostring(id), tostring(n), have))
-            if have < n then return false, ("barang tidak cukup: punya %d, diminta %d"):format(have, n) end
-            local r2, e2 = ask({ x = box0.x, y = box0.y, n = n, note = "", give = id })
-            if not r2 then return false, e2 end
-            log("  balasan: " .. ser(r2, 0))
-            local given = r2.given
-            if type(given) == "table" and given.id == id then
-                log(("BERHASIL: terkirim id=%s n=%s"):format(tostring(given.id), tostring(given.n)))
-                return true, "donasi terkirim"
-            end
-            return false, "balasan tidak memuat 'given' (kemungkinan ditolak server, lihat balasan di atas)"
-        end)
-        D.Busy = false
-        if not ok then
-            log("ERROR: " .. tostring(res))
-            res, why = false, tostring(res)
-        end
-        if not res then log("GAGAL: " .. tostring(why)) end
-        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
-        if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
-        D.Status = res and ("OK: " .. tostring(why)) or ("Gagal: " .. tostring(why))
-        return res, why
-    end
-
-    -- ===== Tes 4: AUTO DONASI (satu putaran). Pemicu: jumlah item terdaftar >= batas. =====
+    -- ===== AUTO DONASI (dipakai Auto Box). Pemicu: jumlah item terdaftar >= batas. =====
     -- Konfigurasi (isi sebelum menjalankan script):
     --   getgenv().N4TH_DONATE_IDS      = { 100, 101 }  -- id item yang boleh didonasikan (wajib)
     --   getgenv().N4TH_DONATE_AT       = 150           -- mulai donasi kalau jumlah >= ini (default 150)
@@ -12563,581 +11862,6 @@ do (function()
         return res, why, exhausted, donated
     end
 
-    -- Auto donasi berjalan terus. Pemicu: item terdaftar >= N4TH_DONATE_AT, atau tas penuh (donasikan sisa item terdaftar).
-    -- Semua box mentok -> tunggu N4TH_DONATE_WAIT detik (default 120) lalu coba lagi. Gagal 3x berturut -> berhenti sendiri.
-    D.AutoOn = false
-    function D.autoLoop()
-        if D.LoopRunning then return end
-        D.LoopRunning = true
-        task.spawn(function()
-            local fails = 0
-            while D.AutoOn do
-                if not (D.Busy or AutoDrop.Busy) and (D.CooldownUntil or 0) <= os.clock() then
-                    local g = getgenv and getgenv() or {}
-                    local ids = g.N4TH_DONATE_IDS
-                    local opts = { loop = true }
-                    local want = false
-                    if type(ids) == "table" and Refs.Inv then
-                        local at = tonumber(g.N4TH_DONATE_AT) or 150
-                        local keep = tonumber(g.N4TH_DONATE_KEEP) or 0
-                        local full = D.invFull()
-                        for _, id in ipairs(ids) do
-                            local c = invCount(id)
-                            if c > keep and (c >= at or full) then want = true break end
-                        end
-                        if full then opts.at = keep + 1 end
-                    end
-                    if want then
-                        local okR, res, why, exhausted = pcall(D.autoGive, opts)
-                        if not okR then res, why, exhausted = false, tostring(res), false end
-                        D.Status = res and ("OK: " .. tostring(why)) or ("Gagal: " .. tostring(why))
-                        if exhausted then
-                            D.CooldownUntil = os.clock() + (tonumber(g.N4TH_DONATE_WAIT) or 120)
-                            fails = 0
-                        elseif res then
-                            fails = 0
-                        else
-                            fails += 1
-                            if fails >= 3 then
-                                D.AutoOn = false
-                                D.Status = "Berhenti: gagal 3x berturut-turut (" .. tostring(why) .. ")"
-                                notify("Auto Donasi", D.Status, 8)
-                            end
-                        end
-                    end
-                end
-                task.wait(2)
-            end
-            D.LoopRunning = false
-        end)
-    end
-
-    function D.testBox()
-        if D.Busy then return false, "sedang berjalan" end
-        D.Busy = true
-        D.Log = {}
-        local ok, res, why = pcall(function()
-            if not Refs.World then return false, "world belum terbaca" end
-            local okW, whyW = D.ensureWrench()
-            if not okW then
-                log("Gagal ganti Wrench: " .. tostring(whyW))
-                return false, whyW
-            end
-            local boxes = D.findBoxes()
-            log(("Donation Box ditemukan: %d"):format(#boxes))
-            if #boxes == 0 then return false, "tidak ada Donation Box di world ini" end
-            local s = D.player()
-            if not s then return false, "karakter tidak terbaca" end
-            local cx, cy = s.x, s.y - 0.475
-            for _, b in ipairs(boxes) do b.d = math.sqrt((b.x + 0.5 - cx) ^ 2 + (b.y + 0.5 - cy) ^ 2) end
-            table.sort(boxes, function(a, b) return a.d < b.d end)
-            for i = 1, math.min(5, #boxes) do
-                local b = boxes[i]
-                log(("  #%d %s [%d] di (%d,%d) jarak %.1f"):format(i, itemName(b.id), b.id, b.x, b.y, b.d))
-            end
-            local box0 = boxes[1]
-            -- dump data item untuk tahap berikutnya
-            local item = ItemDB[box0.id]
-            if type(item) == "table" then
-                local keys = {}
-                for k, v in pairs(item) do
-                    local tv = type(v)
-                    keys[#keys + 1] = tostring(k) .. "=" .. ((tv == "table" or tv == "function") and tv or tostring(v))
-                end
-                table.sort(keys)
-                for i = 1, #keys, 4 do
-                    log("  data item: " .. table.concat(keys, ", ", i, math.min(i + 3, #keys)))
-                end
-            end
-            log("[langkah] hitung jangkauan")
-            -- jalan mendekat kalau di luar jangkauan
-            local R = 2.5
-            if Refs.Hud and type(Refs.Hud.punchRange) == "function" then
-                local okR, r = pcall(Refs.Hud.punchRange)
-                if okR and type(r) == "number" and r > 0 then R = r end
-            end
-            log(("[langkah] R=%.1f, jarak=%.1f"):format(R, box0.d))
-            if box0.d > R - 0.4 then
-                log(("Di luar jangkauan (%.1f > %.1f), jalan mendekat"):format(box0.d, R))
-                local walked = false
-                for _, dx in ipairs({ -1, 1, -2, 2, -3, 3 }) do
-                    local tx = box0.x + dx
-                    if Auto.walkTo(tx, box0.y, 15) then
-                        log("Sampai di (" .. tx .. "," .. box0.y .. ")")
-                        walked = true
-                        break
-                    end
-                end
-                if not walked then return false, "tidak bisa jalan ke dekat box" end
-                task.wait(0.4)
-                s = D.player()
-                if not s then return false, "karakter hilang setelah jalan" end
-            end
-            log(("Jangkauan R=%.1f, jarak box %.1f"):format(R, box0.d))
-            D.viewDiag()
-            local px, py, pv = D.tileScreen(box0.x, box0.y)
-            if not px then
-                log("Jalur lama tidak ada, pakai pencocokan atlas")
-                px, py, pv = D.atlasPoint(box0, ItemDB[box0.id])
-                if not px then return false, "label tile Donation Box tidak ketemu (lihat baris atlas di atas)" end
-            end
-            local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
-            log(("Klik tile (%d,%d) di layar (%d,%d), viewport %dx%d"):format(box0.x, box0.y, px, py, vp.X, vp.Y))
-            if px < 0 or py < 0 or px > vp.X or py > vp.Y then return false, "box di luar layar" end
-            log("[langkah] snapshot UI sebelum klik")
-            local before = D.snapshot()
-            local clicked, err = D.clickAt(px, py, pv)
-            log("Klik terkirim: " .. tostring(clicked) .. (err and (" | " .. tostring(err)) or ""))
-            task.wait(1)
-            local n = 0
-            for o in pairs(D.snapshot()) do
-                if not before[o] and not (o:IsA("ImageLabel") and o:FindFirstAncestor("BitmapText")) then
-                    if n >= 80 then log("... dipotong 80 baris") break end
-                    n += 1
-                    local extra = ""
-                    if o:IsA("TextButton") or o:IsA("TextLabel") or o:IsA("TextBox") then
-                        local okT, tv = pcall(function() return o.Text end)
-                        if okT and tv ~= "" then extra = ' "' .. tostring(tv):sub(1, 60) .. '"' end
-                    end
-                    log(("UI BARU: %s [%s]%s pos=%d,%d size=%dx%d"):format(short(o), o.ClassName, extra,
-                        o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
-                end
-            end
-            if n == 0 then log("Tidak ada UI baru setelah klik (tile mungkin tidak terklik / di luar jangkauan)") end
-
-            -- LANGKAH 2: panel donasi (nama tidak diacak: MenuGui.Donation.Area.Panel.Body)
-            local menu = PlayerGui:FindFirstChild("MenuGui")
-            local body = menu and menu:FindFirstChild("Donation")
-            body = body and body:FindFirstChild("Area") and body.Area:FindFirstChild("Panel")
-            body = body and body:FindFirstChild("Body")
-            if body and AutoPlace.guiVisible(body) then
-                log("[langkah] panel donasi terbuka, cari tombol")
-                local btns = {}
-                for _, o in ipairs(body:GetDescendants()) do
-                    if o:IsA("TextButton") and AutoPlace.guiVisible(o) then btns[#btns + 1] = o end
-                end
-                table.sort(btns, function(a, b)
-                    return a.AbsoluteSize.X * a.AbsoluteSize.Y > b.AbsoluteSize.X * b.AbsoluteSize.Y
-                end)
-                for i, b in ipairs(btns) do
-                    log(("  tombol #%d: pos=%d,%d size=%dx%d"):format(i, b.AbsolutePosition.X, b.AbsolutePosition.Y,
-                        b.AbsoluteSize.X, b.AbsoluteSize.Y))
-                end
-                -- Dump rinci tiap tombol: atribut + sidik jari huruf BitmapText (teks tidak bisa dibaca langsung)
-                -- Peta huruf font bitmap: "x,y" ImageRectOffset -> karakter (hasil deduksi dari "Donation Box", "Cancel", "Give Gift")
-                local FONT = {
-                    ["150,113"] = "a", ["226,113"] = "c", ["302,113"] = "e", ["340,113"] = "f", ["436,113"] = "i",
-                    ["517,113"] = "l", ["586,113"] = "n", ["620,113"] = "o", ["789,113"] = "t", ["848,113"] = "v",
-                    ["934,113"] = "x", ["45,57"] = "B", ["78,57"] = "C", ["123,57"] = "D", ["221,57"] = "G",
-                }
-                D.FontUnknown = D.FontUnknown or {}
-                local function decode(root)
-                    local g = {}
-                    for _, d in ipairs(root:GetDescendants()) do
-                        if d:IsA("ImageLabel") and d:FindFirstAncestor("BitmapText") then g[#g + 1] = d end
-                    end
-                    table.sort(g, function(a, b)
-                        local ra, rb = math.floor(a.AbsolutePosition.Y / 24), math.floor(b.AbsolutePosition.Y / 24)
-                        if ra ~= rb then return ra < rb end
-                        return a.AbsolutePosition.X < b.AbsolutePosition.X
-                    end)
-                    local out, prevR, prevRow = {}, nil, nil
-                    for _, d in ipairs(g) do
-                        local row = math.floor(d.AbsolutePosition.Y / 24)
-                        if prevRow and row ~= prevRow then out[#out + 1] = " / " prevR = nil end
-                        if prevR and d.AbsolutePosition.X - prevR > 5 then out[#out + 1] = " " end
-                        local k = ("%d,%d"):format(d.ImageRectOffset.X, d.ImageRectOffset.Y)
-                        local ch = FONT[k]
-                        if not ch then
-                            ch = "{" .. k .. "}"
-                            D.FontUnknown[k] = true
-                        end
-                        out[#out + 1] = ch
-                        prevR = d.AbsolutePosition.X + d.AbsoluteSize.X
-                        prevRow = row
-                    end
-                    return table.concat(out)
-                end
-                local function glyphs(root)
-                    local g = {}
-                    for _, d in ipairs(root:GetDescendants()) do
-                        if d:IsA("ImageLabel") and d:FindFirstAncestor("BitmapText") then g[#g + 1] = d end
-                    end
-                    table.sort(g, function(a, b) return a.AbsolutePosition.X < b.AbsolutePosition.X end)
-                    local out = {}
-                    for i = 1, math.min(30, #g) do
-                        out[#out + 1] = ("%d,%d"):format(g[i].ImageRectOffset.X, g[i].ImageRectOffset.Y)
-                    end
-                    return #g, table.concat(out, " ")
-                end
-                local function attrs(o)
-                    local okA, a = pcall(function() return o:GetAttributes() end)
-                    local t = {}
-                    if okA and type(a) == "table" then
-                        for k, v in pairs(a) do t[#t + 1] = tostring(k) .. "=" .. tostring(v) end
-                    end
-                    return #t > 0 and table.concat(t, ",") or "-"
-                end
-                if true then
-                    if #btns > 2 then
-                        log("Panel punya >2 tombol (box berisi hadiah?): hanya mencatat, TIDAK menekan tombol apa pun")
-                    else
-                        log(("Panel punya %d tombol (box kosong): catat sidik jari sebagai pembanding"):format(#btns))
-                    end
-                    for i, b in ipairs(btns) do
-                        local n, fp = glyphs(b)
-                        log(("  detail tombol #%d: TEKS=\"%s\" name=%s attr=%s | huruf=%d | %s"):format(i, decode(b), b.Name, attrs(b), n, fp))
-                        local bt = b:FindFirstChild("BitmapText")
-                        if bt then log(("      BitmapText attr=%s"):format(attrs(bt))) end
-                    end
-                    local ttl = body:FindFirstChild("BitmapText")
-                    if ttl then
-                        local n, fp = glyphs(ttl)
-                        log(("  judul panel: TEKS=\"%s\" attr=%s | huruf=%d | %s"):format(decode(ttl), attrs(ttl), n, fp))
-                    end
-                    local gifts = body:FindFirstChild("Gifts")
-                    if gifts then
-                        for _, e in ipairs(gifts:GetChildren()) do
-                            if e:IsA("TextButton") then
-                                local ic = e:FindFirstChildWhichIsA("ImageLabel")
-                                local nm = "?"
-                                if ic then
-                                    local l
-                                    pcall(function()
-                                        local srcDB = Session.ItemDBSource
-                                        for id, it in pairs(srcDB) do
-                                            if type(it) == "table" and it.tx == ic.ImageRectOffset.X / 32
-                                                and it.ty == ic.ImageRectOffset.Y / 32 and it.name then
-                                                l = (l and (l .. "/") or "") .. ("%s[%s]"):format(it.name, tostring(id))
-                                                if #l > 120 then break end
-                                            end
-                                        end
-                                    end)
-                                    nm = ("%s (rect %d,%d img=%s)"):format(l or "tak dikenal", ic.ImageRectOffset.X,
-                                        ic.ImageRectOffset.Y, tostring(ic.Image):sub(1, 30))
-                                end
-                                local n, fp = glyphs(e)
-                                log(("  hadiah: TEKS=\"%s\" %s attr=%s | %s | huruf=%d | %s"):format(decode(e), e.Name, attrs(e), nm, n, fp))
-                            end
-                        end
-                    end
-                end
-                do
-                    local unk = {}
-                    for k in pairs(D.FontUnknown) do unk[#unk + 1] = k end
-                    table.sort(unk)
-                    if #unk > 0 then log("  huruf belum dikenal: " .. table.concat(unk, " ")) end
-                end
-                local main = (#btns <= 2) and btns[1] or nil
-                if main then
-                    local before2 = D.snapshot()
-                    local okC, how = AutoPlace.clickGui(main)
-                    log(("Tekan tombol #1: %s via %s"):format(tostring(okC), tostring(how)))
-                    task.wait(1)
-                    local n2 = 0
-                    for o in pairs(D.snapshot()) do
-                        if not before2[o] and not o:IsA("ImageLabel") and not o:FindFirstAncestor("Grid")
-                            and not o:FindFirstAncestor("BitmapText") then
-                            if n2 >= 40 then log("... dipotong 40 baris") break end
-                            n2 += 1
-                            log(("  UI BARU (2): %s [%s] pos=%d,%d size=%dx%d"):format(short(o), o.ClassName,
-                                o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
-                        end
-                    end
-                    log(("Panel donasi masih terbuka: %s"):format(tostring(AutoPlace.guiVisible(body))))
-
-                    -- LANGKAH 3 (hanya catat, TIDAK klik barang): isi DonationPick + grid Backpack
-                    task.wait(0.5)
-                    local pick = menu and menu:FindFirstChild("DonationPick")
-                    if pick then
-                        log(("[langkah] DonationPick terlihat=%s"):format(tostring(AutoPlace.guiVisible(pick))))
-                        local c3 = 0
-                        for _, o in ipairs(pick:GetDescendants()) do
-                            if c3 >= 25 then log("  ... dipotong 25 baris DonationPick") break end
-                            if (o:IsA("TextButton") or o:IsA("ImageButton") or o:IsA("TextLabel") or o:IsA("TextBox"))
-                                and AutoPlace.guiVisible(o) then
-                                c3 += 1
-                                local t = ""
-                                local okT, tv = pcall(function() return o.Text end)
-                                if okT and tv and tv ~= "" then t = ' "' .. tostring(tv):sub(1, 40) .. '"' end
-                                log(("  DonationPick: %s [%s]%s pos=%d,%d size=%dx%d"):format(short(o), o.ClassName, t,
-                                    o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
-                            end
-                        end
-                    else
-                        log("DonationPick tidak ada di MenuGui")
-                    end
-                    local inv = PlayerGui:FindFirstChild("InventoryGui")
-                    local grid = inv and inv:FindFirstChild("Holder") and inv.Holder:FindFirstChild("Backpack")
-                    grid = grid and grid:FindFirstChild("Panel") and grid.Panel:FindFirstChild("Grid")
-                    if grid then
-                        local slots = {}
-                        for _, o in ipairs(grid:GetChildren()) do
-                            if o:IsA("ImageButton") and AutoPlace.guiVisible(o) then slots[#slots + 1] = o end
-                        end
-                        table.sort(slots, function(a, b)
-                            if math.abs(a.AbsolutePosition.Y - b.AbsolutePosition.Y) > 5 then
-                                return a.AbsolutePosition.Y < b.AbsolutePosition.Y
-                            end
-                            return a.AbsolutePosition.X < b.AbsolutePosition.X
-                        end)
-                        log(("Grid Backpack: %d slot terlihat (anak ImageButton)"):format(#slots))
-                        -- Isi inventori dari data game (Refs.Inv.slots), bukan tebakan dari ikon
-                        local inv = {}
-                        if Refs.Inv and Refs.Inv.slots then
-                            for _, sl in ipairs(Refs.Inv.slots) do
-                                if sl.id and (sl.n or 0) > 0 then
-                                    local it = ItemDB[sl.id]
-                                    inv[#inv + 1] = { id = sl.id, n = sl.n, name = it and it.name or "?",
-                                        kind = it and it.kind or "?", tx = it and it.tx, ty = it and it.ty }
-                                end
-                            end
-                        end
-                        log(("Inventori (data game): %d jenis item"):format(#inv))
-                        local parts = {}
-                        for i, e in ipairs(inv) do
-                            parts[#parts + 1] = ("%s[%s]x%s"):format(e.name, tostring(e.id), tostring(e.n))
-                            if #parts == 4 or i == #inv then
-                                log("  " .. table.concat(parts, " | "))
-                                parts = {}
-                            end
-                        end
-                        -- cocokkan tiap slot UI ke item inventori lewat posisi sprite (tx,ty) pada atlas ikon
-                        local uiOf = {}
-                        for i, sl in ipairs(slots) do
-                            for _, d in ipairs(sl:GetDescendants()) do
-                                if d:IsA("ImageLabel") and tostring(d.Image):find("82799209779866", 1, true) then
-                                    for _, e in ipairs(inv) do
-                                        if e.tx and e.ty and d.ImageRectOffset.X == e.tx * 32 and d.ImageRectOffset.Y == e.ty * 32 then
-                                            uiOf[e.id] = uiOf[e.id] or {}
-                                            table.insert(uiOf[e.id], sl)
-                                        end
-                                    end
-                                    break
-                                end
-                            end
-                        end
-                        local matched, unmatched = 0, {}
-                        for _, e in ipairs(inv) do
-                            if uiOf[e.id] then matched += 1 else unmatched[#unmatched + 1] = e.name .. "[" .. tostring(e.id) .. "]" end
-                        end
-                        log(("Slot UI cocok ke inventori: %d dari %d jenis item"):format(matched, #inv))
-                        if #unmatched > 0 then
-                            log("  tidak cocok (ikon di atlas lain?): " .. table.concat(unmatched, ", ", 1, math.min(12, #unmatched)))
-                        end
-                        -- Donasi 1 barang TES hanya kalau id-nya diisi eksplisit: getgenv().N4TH_DONATE_ID = <id>
-                        local wantId = getgenv and getgenv().N4TH_DONATE_ID
-                        if wantId and uiOf[wantId] then
-                            local target = uiOf[wantId][1]
-                            if #uiOf[wantId] > 1 then
-                                log(("PERINGATAN: ikon id %s cocok ke %d slot UI, pakai yang pertama"):format(tostring(wantId), #uiOf[wantId]))
-                            end
-                            log(("[langkah] DONASI TES: tekan slot %s (id %s) pos=%d,%d"):format(target.Name, tostring(wantId),
-                                target.AbsolutePosition.X, target.AbsolutePosition.Y))
-                            local before3 = D.snapshot()
-                            local okD, howD = AutoPlace.clickGui(target)
-                            log(("Tekan slot: %s via %s"):format(tostring(okD), tostring(howD)))
-                            task.wait(1)
-                            local n3 = 0
-                            for o in pairs(D.snapshot()) do
-                                if not before3[o] and not o:IsA("ImageLabel") and not o:FindFirstAncestor("BitmapText")
-                                    and not o:FindFirstAncestor("Grid") then
-                                    if n3 >= 30 then log("... dipotong 30 baris") break end
-                                    n3 += 1
-                                    log(("  UI BARU (3): %s [%s] pos=%d,%d size=%dx%d"):format(short(o), o.ClassName,
-                                        o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
-                                end
-                            end
-                            if n3 == 0 then log("Tidak ada UI baru (non-gambar) setelah slot ditekan") end
-                            log(("DonationPick masih terlihat: %s"):format(tostring(pick and AutoPlace.guiVisible(pick))))
-                        elseif wantId then
-                            log(("N4TH_DONATE_ID=%s tidak ditemukan di slot UI, tidak ada barang ditekan"):format(tostring(wantId)))
-                        else
-                            log("N4TH_DONATE_ID belum diisi: tidak ada barang yang ditekan")
-                        end
-                        for i = 1, math.min(2, #slots) do
-                            local sl = slots[i]
-                            local info = {}
-                            for _, d in ipairs(sl:GetDescendants()) do
-                                if d:IsA("ImageLabel") and d.Image ~= "" and #info < 2 then
-                                    info[#info + 1] = ("img=%s rectOff=%d,%d"):format(
-                                        tostring(d.Image):sub(1, 30), d.ImageRectOffset.X, d.ImageRectOffset.Y)
-                                end
-                            end
-                            log(("  slot #%d: %s pos=%d,%d | %s"):format(i, sl.Name, sl.AbsolutePosition.X,
-                                sl.AbsolutePosition.Y, #info > 0 and table.concat(info, " ; ") or "tanpa ImageLabel berisi gambar"))
-                        end
-                    else
-                        log("Grid Backpack tidak ketemu di InventoryGui.Holder.Backpack.Panel.Grid")
-                    end
-                    if n2 == 0 then log("Tidak ada UI baru (non-ImageLabel) setelah tombol") end
-                else
-                    if #btns == 0 then log("Tidak ada TextButton terlihat di panel donasi") end
-                end
-            else
-                log("Panel donasi tidak terdeteksi di MenuGui.Donation.Area.Panel.Body")
-            end
-            return true, n
-        end)
-        D.Busy = false
-        if not ok then
-            log("ERROR: " .. tostring(res))
-            res, why = false, tostring(res)
-        end
-        if not res then log("GAGAL: " .. tostring(why)) end
-        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
-        if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
-        D.Status = res and ("Klik terkirim, UI baru: " .. tostring(why)) or ("Gagal: " .. tostring(why))
-        return res, why
-    end
-
-    local tab = makeTab("Auto Donasi", "gift", "farm")
-    safe(function() UI.DonateStatus = tab:Paragraph({ Title = "Status", Desc = "Tahap 1: tes deteksi hotbar" }) end)
-    local ctl = box(tab, "Tes (tahap 1-2)", true)
-    safe(function()
-        ctl:Button({
-            Title = "Tes: ganti Fist ke Wrench",
-            Desc = "Menekan slot 1 hotbar berulang sampai berubah. Hasil log disalin ke clipboard.",
-            Callback = function()
-                task.spawn(function()
-                    local ok, info = D.testWrench()
-                    notify("Auto Donasi", D.Status, 5)
-                    if UI.DonateStatus then
-                        pcall(function() UI.DonateStatus:SetDesc(D.Status .. "\nLog disalin ke clipboard & console (F9)") end)
-                    end
-                end)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Tandai: slot 1 SEKARANG sudah Wrench",
-            Desc = "Pakai kalau slot 1 sudah Wrench sebelum Tes 2, supaya tidak ditekan lagi (itu malah mengubahnya jadi Fist).",
-            Callback = function()
-                local bar = D.hotbar()
-                if bar then
-                    D.WrenchSig = D.sig(bar[1])
-                    notify("Auto Donasi", "Sidik jari Wrench disimpan", 3)
-                else
-                    notify("Auto Donasi", "Hotbar tidak ketemu", 3)
-                end
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Katalog Net (hanya baca)",
-            Desc = "Daftar nama panggilan/event modul Net game (mis. nama donasi). Tidak memanggil apa pun. Hasil disalin ke clipboard.",
-            Callback = function()
-                local ok, n = D.netCatalog()
-                notify("Katalog Net", ok and (tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Tes 3: Donasi langsung (Net, tanpa UI)",
-            Desc = "Buka box terdekat lewat Net. Barang HANYA dikirim kalau getgenv().N4TH_DONATE_ID diisi (jumlah: N4TH_DONATE_N, default 1).",
-            Callback = function()
-                task.spawn(function()
-                    D.testGive()
-                    notify("Donasi Net", D.Status, 6)
-                end)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Toggle({
-            Title = "Auto donasi (jalan terus)",
-            Desc = "Pantau tas: donasikan item di N4TH_DONATE_IDS saat jumlahnya >= N4TH_DONATE_AT atau tas penuh. Box mentok: tunggu lalu coba lagi.",
-            Value = false,
-            Callback = function(on)
-                D.AutoOn = on
-                if on then
-                    D.CooldownUntil = 0
-                    D.autoLoop()
-                end
-                notify("Auto Donasi", on and "Aktif" or "Mati", 3)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Tes 4: Auto donasi (satu putaran)",
-            Desc = "Donasi item di getgenv().N4TH_DONATE_IDS yang jumlahnya >= N4TH_DONATE_AT (default 150), maks N4TH_DONATE_MAXGIFTS hadiah (default 3). Pindah box kalau ditolak/penuh.",
-            Callback = function()
-                task.spawn(function()
-                    D.autoGive()
-                    notify("Auto Donasi", D.Status, 6)
-                end)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Detail donasi Net (hanya baca)",
-            Desc = "Isi CALLS.Donation, EVENTS.Donated/DonationFull dan jumlah listener kanal donasi. Tidak memanggil apa pun.",
-            Callback = function()
-                local ok, n = D.netDetail()
-                notify("Detail donasi", ok and (tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Rekam Donasi (Net): MULAI",
-            Desc = "Catat kanal Net donasi dengan nama field terbaca. Lalu donasi MANUAL 1 barang murah, lalu tekan SELESAI + salin.",
-            Callback = function()
-                local ok, why = D.recStartNet()
-                notify("Rekam Donasi", ok and ("Merekam: " .. tostring(why)) or ("Gagal: " .. tostring(why)), 8)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Rekam Remote: MULAI (aman)",
-            Desc = "Catat FireServer + event dari server. Tidak menyentuh InvokeServer, jadi UI box seharusnya tetap terbuka. Lakukan donasi manual sekali.",
-            Callback = function()
-                local ok, why = D.recStart(false)
-                notify("Rekam Remote", ok and ("Merekam: " .. tostring(why)) or ("Gagal: " .. tostring(why)), 6)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Rekam Remote: MULAI + InvokeServer (berisiko)",
-            Desc = "Pakai HANYA kalau rekaman aman tidak memuat panggilan donasi. Bisa membuat UI box tidak terbuka; kalau begitu tekan SELESAI.",
-            Callback = function()
-                local ok, why = D.recStart(true)
-                notify("Rekam Remote", ok and ("Merekam: " .. tostring(why)) or ("Gagal: " .. tostring(why)), 6)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Rekam Remote: SELESAI + salin",
-            Desc = "Hentikan rekaman. Hasil disalin ke clipboard dan disimpan di n4thOpus/remote_rekam.txt.",
-            Callback = function()
-                local ok, n = D.recStop()
-                notify("Rekam Remote", ok and ("Selesai: " .. tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Tes 2: Wrench + klik Donation Box terdekat",
-            Desc = "Pastikan slot 1 sedang Fist. Ganti ke Wrench, cari Donation Box terdekat, jalan mendekat, lalu klik. UI baru yang muncul dicatat ke clipboard.",
-            Callback = function()
-                task.spawn(function()
-                    D.testBox()
-                    notify("Auto Donasi", D.Status, 5)
-                    if UI.DonateStatus then
-                        pcall(function() UI.DonateStatus:SetDesc(D.Status .. "\nLog disalin ke clipboard & console (F9)") end)
-                    end
-                end)
-            end,
-        })
-    end)
 end)() end
 
 -- ===== TAB: CLEAR WORLD =====
