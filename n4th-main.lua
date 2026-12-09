@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix26"
+Session.Build = "2026-12-09-donasi-fix27"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.17-fix26 | Tester",
+    Author = "v6.7.18-fix27 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12020,6 +12020,27 @@ do (function()
             end
         end)
         if not okF then return false, "hook gagal: " .. tostring(errF) end
+        -- level modul Net (nama panggilan terbaca, bukan buffer): hanya di mode berisiko
+        if withInvoke and NetOk and type(Net) == "table" and not R.netHooked then
+            R.netOld = {}
+            local function wrap(label, fn)
+                if type(fn) ~= "function" then return end
+                local okW = pcall(function()
+                    local old
+                    old = hookfunction(fn, function(...)
+                        if D.Rec.on then pcall(recAdd, game, "NET " .. label, ...) end
+                        return old(...)
+                    end)
+                    R.netOld[#R.netOld + 1] = { fn = fn }
+                end)
+                return okW
+            end
+            wrap("call", Net.call)
+            for k, v in pairs(Net) do
+                if type(v) == "table" and type(v.send) == "function" then wrap(tostring(k) .. ".send", v.send) end
+            end
+            R.netHooked = true
+        end
         -- server -> client: hanya mendengar, tidak mengubah apa pun
         local nEv = 0
         for _, o in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
@@ -12044,17 +12065,58 @@ do (function()
             if R.oldFire and R.evFn then pcall(restorefunction, R.evFn); R.oldFire = nil end
             if R.oldInvoke and R.fnFn then pcall(restorefunction, R.fnFn); R.oldInvoke = nil end
         end
-        local out = { ("== REKAMAN REMOTE: %d baris =="):format(#R.lines) }
-        for _, l in ipairs(R.lines) do out[#out + 1] = l end
+        if R.netHooked and type(restorefunction) == "function" then
+            for _, h in ipairs(R.netOld or {}) do pcall(restorefunction, h.fn) end
+            R.netOld, R.netHooked = nil, false
+        end
+        exportLines("remote_rekam.txt", ("== REKAMAN REMOTE: %d baris =="):format(#R.lines), R.lines)
+        return true, #R.lines
+    end
+
+    local function exportLines(fname, header, lines)
+        local out = { header }
+        for _, l in ipairs(lines) do out[#out + 1] = l end
         local text = table.concat(out, "\n")
         local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
         if type(clip) == "function" then pcall(clip, text) end
         pcall(function()
             if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("n4thOpus") then makefolder("n4thOpus") end
-            writefile("n4thOpus/remote_rekam.txt", text)
+            writefile("n4thOpus/" .. fname, text)
         end)
-        print("[n4th][Rekam]\n" .. text)
-        return true, #R.lines
+        print("[n4th][" .. fname .. "]\n" .. text)
+    end
+    -- Katalog modul Net (hanya MEMBACA nama; tidak memanggil apa pun)
+    function D.netCatalog()
+        if not (NetOk and type(Net) == "table") then return false, "modul Net tidak termuat" end
+        local L = {}
+        local function kv(t, indent, depth)
+            local keys = {}
+            for k in pairs(t) do keys[#keys + 1] = k end
+            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+            for i, k in ipairs(keys) do
+                if i > 80 then L[#L + 1] = indent .. "... dipotong" break end
+                local v = t[k]
+                local tv = typeof(v)
+                if tv == "table" and depth < 1 then
+                    L[#L + 1] = ("%s%s: table"):format(indent, tostring(k))
+                    kv(v, indent .. "    ", depth + 1)
+                elseif tv == "function" then
+                    local info = ""
+                    if type(debug) == "table" and debug.info then
+                        local okI, nparams = pcall(debug.info, v, "a")
+                        if okI and nparams then info = " params=" .. tostring(nparams) end
+                    end
+                    L[#L + 1] = ("%s%s: function%s"):format(indent, tostring(k), info)
+                elseif tv == "table" then
+                    L[#L + 1] = ("%s%s: table"):format(indent, tostring(k))
+                else
+                    L[#L + 1] = ("%s%s: %s = %s"):format(indent, tostring(k), tv, ser(v, 2))
+                end
+            end
+        end
+        kv(Net, "  ", 0)
+        exportLines("net_katalog.txt", ("== KATALOG Net: %d baris =="):format(#L), L)
+        return true, #L
     end
 
     function D.testBox()
@@ -12466,6 +12528,16 @@ do (function()
                 else
                     notify("Auto Donasi", "Hotbar tidak ketemu", 3)
                 end
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Katalog Net (hanya baca)",
+            Desc = "Daftar nama panggilan/event modul Net game (mis. nama donasi). Tidak memanggil apa pun. Hasil disalin ke clipboard.",
+            Callback = function()
+                local ok, n = D.netCatalog()
+                notify("Katalog Net", ok and (tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
             end,
         })
     end)
