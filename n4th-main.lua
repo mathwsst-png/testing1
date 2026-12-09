@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix36"
+Session.Build = "2026-12-09-donasi-fix37"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix36 | Tester",
+    Author = "v6.7.21-fix37 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11394,10 +11394,11 @@ do (function()
                 if on then
                     local reason = startError()
                     if reason then
-                        BoxDrop.On = false
-                        BoxDrop.Status = "Gagal: " .. reason
-                        notify("Auto Box", reason, 4)
-                        UI.later("boxOff", function() UI.BoxToggle:Set(false) end)
+                        -- jangan matikan toggle sendiri (bikin tampilan dan script tidak sinkron): tetap aktif dan tunggu syaratnya
+                        BoxDrop.On = true
+                        BoxDrop.NextTry = 0
+                        BoxDrop.Status = "Menunggu: " .. reason
+                        notify("Auto Box", reason .. " (toggle tetap aktif, menunggu)", 4)
                         return
                     end
                 end
