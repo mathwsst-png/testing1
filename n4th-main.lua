@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec14"
+Session.Build = "2026-12-09-autobox-donate1"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.4.0 | Tester",
+    Author = "v6.5.0 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11327,6 +11327,165 @@ do
         return nil
     end
 
+    -- ===== Donasi lewat UI game (Donation Box) =====
+    local function chainVisible(d)
+        local p = d
+        while p and p ~= PlayerGui do
+            if (p:IsA("GuiObject") and not p.Visible) or (p:IsA("ScreenGui") and not p.Enabled) then return false end
+            p = p.Parent
+        end
+        return true
+    end
+    local function waitFor(fn, timeout)
+        local t0 = os.clock()
+        while os.clock() - t0 < timeout do
+            local ok, v = pcall(fn)
+            if ok and v then return v end
+            task.wait(0.15)
+        end
+        return nil
+    end
+    local function fireBtn(b)
+        if type(firesignal) == "function" then
+            local ok = pcall(firesignal, b.Activated)
+            if ok then return true end
+        end
+        if type(getconnections) == "function" then
+            local okc, cs = pcall(getconnections, b.Activated)
+            if okc and type(cs) == "table" and #cs > 0 then
+                for _, c in ipairs(cs) do pcall(function() c:Fire() end) end
+                return true
+            end
+        end
+        return false
+    end
+    local function letters(btn)
+        local bt = btn:FindFirstChild("BitmapText")
+        return bt and #bt:GetChildren() or -1
+    end
+    -- isi dialog Donation: daftar tombol (urut), kotak teks, dan apakah terlihat
+    local function donationBody()
+        local menu = PlayerGui:FindFirstChild("MenuGui")
+        local don = menu and menu:FindFirstChild("Donation")
+        if not don or not chainVisible(don) then return nil end
+        local body = don:FindFirstChild("Body", true)
+        if not body then return nil end
+        local buttons, boxes = {}, {}
+        for _, f in ipairs(body:GetChildren()) do
+            if f:IsA("Frame") and f.Name == "Frame" then
+                local b = f:FindFirstChild("TextButton")
+                local tb = f:FindFirstChild("TextBox")
+                if b then buttons[#buttons + 1] = b end
+                if tb then boxes[#boxes + 1] = tb end
+            end
+        end
+        return { buttons = buttons, boxes = boxes }
+    end
+    local function pickGui()
+        local menu = PlayerGui:FindFirstChild("MenuGui")
+        local pick = menu and menu:FindFirstChild("DonationPick")
+        if pick and chainVisible(pick) then return pick end
+        return nil
+    end
+    local function cancelAll()
+        local pk = pickGui()
+        if pk then
+            local cb = pk:FindFirstChild("TextButton", true)
+            if cb then fireBtn(cb) end
+        end
+        local d = donationBody()
+        if d and #d.buttons > 0 then fireBtn(d.buttons[#d.buttons]) end
+    end
+    local function findDonationBox()
+        local w, st = Refs.World, playerState()
+        if not w or not w.fg or not st then return nil end
+        local px, py = math.floor(st.x + 0.5), math.floor(st.y)
+        local best, bd
+        for dy = -6, 6 do
+            local row = w.fg[py + dy]
+            if row then
+                for dx = -6, 6 do
+                    local id = row[px + dx]
+                    local it = id and id ~= 0 and ItemDB[id]
+                    if it and type(it.name) == "string" and it.name:lower():find("donation", 1, true) then
+                        local d = dx * dx + dy * dy
+                        if not bd or d < bd then best, bd = { px + dx, py + dy }, d end
+                    end
+                end
+            end
+        end
+        if best then return best[1], best[2] end
+        return nil
+    end
+    local function slotIndexOf(id)
+        for i, slot in ipairs((Refs.Inv and Refs.Inv.slots) or {}) do
+            if slot.id == id then return i end
+        end
+        return nil
+    end
+    -- Alur: wrench box > Give Gift > pilih item di grid > isi jumlah > konfirmasi
+    local function donateUI(id, amount, bx, by, live)
+        local before = invCount(id)
+        local wrench = Refs.World and rawget(Refs.World, "wrenchTile")
+        if type(wrench) ~= "function" then return 0, "fungsi wrenchTile tidak ketemu" end
+        local idx = slotIndexOf(id)
+        if not idx then return 0, "item tidak ada di slot backpack" end
+        pcall(wrench, bx, by)
+        local d = waitFor(function()
+            local x = donationBody()
+            return x and #x.buttons >= 2 and x or nil
+        end, 3)
+        if not d then cancelAll() return 0, "dialog Donation Box tidak muncul" end
+        task.wait(0.7) -- tunggu animasi dialog selesai
+        d = donationBody() or d
+        local cands = {}
+        for i, b in ipairs(d.buttons) do
+            if i < #d.buttons and letters(b) == 21 then cands[#cands + 1] = b end
+        end
+        if #cands == 0 and #d.buttons >= 2 then cands[1] = d.buttons[1] end
+        local opened
+        for _, b in ipairs(cands) do
+            if not live() then cancelAll() return 0, "dibatalkan" end
+            fireBtn(b)
+            opened = waitFor(pickGui, 2.5)
+            if opened then break end
+        end
+        if not opened then cancelAll() return 0, "tombol Give Gift tidak ketemu" end
+        task.wait(0.5)
+        local inv = PlayerGui:FindFirstChild("InventoryGui")
+        local grid = inv and inv:FindFirstChild("Holder") and inv.Holder:FindFirstChild("Backpack")
+        grid = grid and grid:FindFirstChild("Panel") and grid.Panel:FindFirstChild("Grid")
+        if not grid then cancelAll() return 0, "grid backpack tidak ketemu" end
+        local target, n = nil, 0
+        for _, b in ipairs(grid:GetChildren()) do
+            if b:IsA("ImageButton") then
+                n += 1
+                if b.LayoutOrder == idx then target = b break end
+                if n == idx and not target then target = b end
+            end
+        end
+        if not target then cancelAll() return 0, "tombol item di grid tidak ketemu" end
+        fireBtn(target)
+        local prompt = waitFor(function()
+            local x = donationBody()
+            return x and #x.boxes >= 1 and #x.buttons >= 2 and x or nil
+        end, 3)
+        if not prompt then cancelAll() return 0, "prompt jumlah tidak muncul (item tidak bisa disumbangkan? min rarity 2)" end
+        task.wait(0.5)
+        prompt = donationBody() or prompt
+        local tb = prompt.boxes[1]
+        pcall(function() tb.Text = tostring(amount) end)
+        task.wait(0.3)
+        local confirm = prompt.buttons[1]
+        if #prompt.buttons < 2 or not confirm then cancelAll() return 0, "tombol konfirmasi tidak ketemu" end
+        fireBtn(confirm)
+        waitFor(function() return not donationBody() or invCount(id) < before end, 4)
+        task.wait(0.5)
+        local got = before - invCount(id)
+        if got <= 0 then cancelAll() return 0, "donasi tidak berkurang di backpack" end
+        return got, nil
+    end
+
     local function dropToBox()
         BoxDrop.Busy = true
         local id = BoxDrop.Item
@@ -11337,7 +11496,14 @@ do
             local s = playerState()
             if not s or s.dead then failure = "Karakter belum siap" return end
             BoxDrop.Status = "Memasukkan " .. itemName(id) .. " x200 ke box"
-            local got, reason = dropItems(id, 200, live, false)
+            local bx, by = findDonationBox()
+            local got, reason
+            if bx then
+                BoxDrop.Status = "Donasi " .. itemName(id) .. " x200 ke Donation Box"
+                got, reason = donateUI(id, 200, bx, by, live)
+            else
+                got, reason = dropItems(id, 200, live, false)
+            end
             BoxDrop.Total += got
             if reason then failure = reason end
         end)
