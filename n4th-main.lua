@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix16"
+Session.Build = "2026-12-09-donasi-fix17"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.7-fix16 | Tester",
+    Author = "v6.7.8-fix17 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12041,6 +12041,48 @@ do (function()
                 end
             end
             if n == 0 then log("Tidak ada UI baru setelah klik (tile mungkin tidak terklik / di luar jangkauan)") end
+
+            -- LANGKAH 2: panel donasi (nama tidak diacak: MenuGui.Donation.Area.Panel.Body)
+            local menu = PlayerGui:FindFirstChild("MenuGui")
+            local body = menu and menu:FindFirstChild("Donation")
+            body = body and body:FindFirstChild("Area") and body.Area:FindFirstChild("Panel")
+            body = body and body:FindFirstChild("Body")
+            if body and AutoPlace.guiVisible(body) then
+                log("[langkah] panel donasi terbuka, cari tombol")
+                local btns = {}
+                for _, o in ipairs(body:GetDescendants()) do
+                    if o:IsA("TextButton") and AutoPlace.guiVisible(o) then btns[#btns + 1] = o end
+                end
+                table.sort(btns, function(a, b)
+                    return a.AbsoluteSize.X * a.AbsoluteSize.Y > b.AbsoluteSize.X * b.AbsoluteSize.Y
+                end)
+                for i, b in ipairs(btns) do
+                    log(("  tombol #%d: pos=%d,%d size=%dx%d"):format(i, b.AbsolutePosition.X, b.AbsolutePosition.Y,
+                        b.AbsoluteSize.X, b.AbsoluteSize.Y))
+                end
+                local main = btns[1]
+                if main then
+                    local before2 = D.snapshot()
+                    local okC, how = AutoPlace.clickGui(main)
+                    log(("Tekan tombol #1: %s via %s"):format(tostring(okC), tostring(how)))
+                    task.wait(1)
+                    local n2 = 0
+                    for o in pairs(D.snapshot()) do
+                        if not before2[o] and not o:IsA("ImageLabel") then
+                            if n2 >= 40 then log("... dipotong 40 baris") break end
+                            n2 += 1
+                            log(("  UI BARU (2): %s [%s] pos=%d,%d size=%dx%d"):format(short(o), o.ClassName,
+                                o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
+                        end
+                    end
+                    log(("Panel donasi masih terbuka: %s"):format(tostring(AutoPlace.guiVisible(body))))
+                    if n2 == 0 then log("Tidak ada UI baru (non-ImageLabel) setelah tombol") end
+                else
+                    log("Tidak ada TextButton terlihat di panel donasi")
+                end
+            else
+                log("Panel donasi tidak terdeteksi di MenuGui.Donation.Area.Panel.Body")
+            end
             return true, n
         end)
         D.Busy = false
