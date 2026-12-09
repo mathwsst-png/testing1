@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix31"
+Session.Build = "2026-12-09-donasi-fix32"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix31 | Tester",
+    Author = "v6.7.21-fix32 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12348,11 +12348,21 @@ do (function()
         return false, "tidak bisa jalan ke dekat box"
     end
 
-    function D.autoGive()
+    function D.invFull()
+        local inv = Refs.Inv
+        if not inv then return false end
+        local okU, used = pcall(function() return inv:used() end)
+        local okC, cap = pcall(function() return inv.capacity end)
+        return okU and okC and type(used) == "number" and type(cap) == "number" and used >= cap
+    end
+
+    function D.autoGive(opts)
+        opts = opts or {}
         if D.Busy then return false, "sedang berjalan" end
         D.Busy = true
-        D.Log = {}
+        if not opts.loop or #D.Log > 200 then D.Log = {} end
         local totalGifts = 0
+        local exhausted = false
         local ok, res, why = pcall(function()
             if not (NetOk and type(Net) == "table" and type(Net.donation) == "table" and type(Net.donation.send) == "function"
                 and type(Net.donAnswer) == "table" and type(Net.donAnswer.listen) == "function") then
@@ -12362,7 +12372,7 @@ do (function()
             local g = getgenv and getgenv() or {}
             local ids = g.N4TH_DONATE_IDS
             if type(ids) ~= "table" or #ids == 0 then return false, "isi getgenv().N4TH_DONATE_IDS = { id, ... } dulu" end
-            local at = tonumber(g.N4TH_DONATE_AT) or 150
+            local at = opts.at or tonumber(g.N4TH_DONATE_AT) or 150
             local keep = tonumber(g.N4TH_DONATE_KEEP) or 0
             local per = math.max(1, math.min(200, math.floor(tonumber(g.N4TH_DONATE_PER) or 200)))
             local maxGifts = math.floor(tonumber(g.N4TH_DONATE_MAXGIFTS) or 3)
@@ -12424,6 +12434,7 @@ do (function()
                         end
                     end
                     if not done then
+                        exhausted = true
                         return totalGifts > 0, (totalGifts > 0 and "sebagian terkirim, semua box ditolak/penuh" or "semua box ditolak/penuh, tidak ada yang terkirim")
                     end
                     task.wait(0.3)
@@ -12438,10 +12449,61 @@ do (function()
             res, why = false, tostring(res)
         end
         if not res then log("GAGAL: " .. tostring(why)) end
-        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
-        if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
+        if not opts.loop then
+            local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+            if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
+        end
         D.Status = res and ("OK: " .. tostring(why)) or ("Gagal: " .. tostring(why))
-        return res, why
+        return res, why, exhausted
+    end
+
+    -- Auto donasi berjalan terus. Pemicu: item terdaftar >= N4TH_DONATE_AT, atau tas penuh (donasikan sisa item terdaftar).
+    -- Semua box mentok -> tunggu N4TH_DONATE_WAIT detik (default 120) lalu coba lagi. Gagal 3x berturut -> berhenti sendiri.
+    D.AutoOn = false
+    function D.autoLoop()
+        if D.LoopRunning then return end
+        D.LoopRunning = true
+        task.spawn(function()
+            local fails = 0
+            while D.AutoOn do
+                if not (D.Busy or AutoDrop.Busy) and (D.CooldownUntil or 0) <= os.clock() then
+                    local g = getgenv and getgenv() or {}
+                    local ids = g.N4TH_DONATE_IDS
+                    local opts = { loop = true }
+                    local want = false
+                    if type(ids) == "table" and Refs.Inv then
+                        local at = tonumber(g.N4TH_DONATE_AT) or 150
+                        local keep = tonumber(g.N4TH_DONATE_KEEP) or 0
+                        local full = D.invFull()
+                        for _, id in ipairs(ids) do
+                            local c = invCount(id)
+                            if c > keep and (c >= at or full) then want = true break end
+                        end
+                        if full then opts.at = keep + 1 end
+                    end
+                    if want then
+                        local okR, res, why, exhausted = pcall(D.autoGive, opts)
+                        if not okR then res, why, exhausted = false, tostring(res), false end
+                        D.Status = res and ("OK: " .. tostring(why)) or ("Gagal: " .. tostring(why))
+                        if exhausted then
+                            D.CooldownUntil = os.clock() + (tonumber(g.N4TH_DONATE_WAIT) or 120)
+                            fails = 0
+                        elseif res then
+                            fails = 0
+                        else
+                            fails += 1
+                            if fails >= 3 then
+                                D.AutoOn = false
+                                D.Status = "Berhenti: gagal 3x berturut-turut (" .. tostring(why) .. ")"
+                                notify("Auto Donasi", D.Status, 8)
+                            end
+                        end
+                    end
+                end
+                task.wait(2)
+            end
+            D.LoopRunning = false
+        end)
     end
 
     function D.testBox()
@@ -12875,6 +12937,21 @@ do (function()
                     D.testGive()
                     notify("Donasi Net", D.Status, 6)
                 end)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Toggle({
+            Title = "Auto donasi (jalan terus)",
+            Desc = "Pantau tas: donasikan item di N4TH_DONATE_IDS saat jumlahnya >= N4TH_DONATE_AT atau tas penuh. Box mentok: tunggu lalu coba lagi.",
+            Value = false,
+            Callback = function(on)
+                D.AutoOn = on
+                if on then
+                    D.CooldownUntil = 0
+                    D.autoLoop()
+                end
+                notify("Auto Donasi", on and "Aktif" or "Mati", 3)
             end,
         })
     end)
