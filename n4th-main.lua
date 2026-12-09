@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix32"
+Session.Build = "2026-12-09-donasi-fix33"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix32 | Tester",
+    Author = "v6.7.21-fix33 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12417,10 +12417,20 @@ do (function()
                                         log("  box penuh, pindah")
                                         bad[key(box)] = true
                                     else
+                                        local before = invCount(id)
                                         local r2, e2 = D.netAsk({ x = box.x, y = box.y, n = n, note = "", give = id })
                                         if r2 and type(r2.given) == "table" and r2.given.id == id then
                                             totalGifts += 1
-                                            left -= (tonumber(r2.given.n) or n)
+                                            local gotN = tonumber(r2.given.n) or n
+                                            left -= gotN
+                                            -- sinkronkan tampilan tas: kalau client belum mengurangi sendiri, kurangi seperti Auto Recycle
+                                            task.wait(0.25)
+                                            if invCount(id) >= before then
+                                                pcall(function() Refs.Inv:remove(id, gotN) end)
+                                                log(("  tas client disinkronkan: %s -%d (%d -> %d)"):format(tostring(id), gotN, before, invCount(id)))
+                                            else
+                                                log(("  tas client sudah berkurang sendiri (%d -> %d)"):format(before, invCount(id)))
+                                            end
                                             log(("  BERHASIL: id=%s n=%s (hadiah ke-%d)"):format(tostring(id), tostring(r2.given.n), totalGifts))
                                             done = true
                                             break
