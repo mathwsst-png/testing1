@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix27"
+Session.Build = "2026-12-09-donasi-fix28"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.18-fix27 | Tester",
+    Author = "v6.7.19-fix28 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12069,7 +12069,7 @@ do (function()
             for _, h in ipairs(R.netOld or {}) do pcall(restorefunction, h.fn) end
             R.netOld, R.netHooked = nil, false
         end
-        exportLines("remote_rekam.txt", ("== REKAMAN REMOTE: %d baris =="):format(#R.lines), R.lines)
+        D.exportLines("remote_rekam.txt", ("== REKAMAN REMOTE: %d baris =="):format(#R.lines), R.lines)
         return true, #R.lines
     end
 
@@ -12085,6 +12085,7 @@ do (function()
         end)
         print("[n4th][" .. fname .. "]\n" .. text)
     end
+    D.exportLines = exportLines
     -- Katalog modul Net (hanya MEMBACA nama; tidak memanggil apa pun)
     function D.netCatalog()
         if not (NetOk and type(Net) == "table") then return false, "modul Net tidak termuat" end
@@ -12117,6 +12118,75 @@ do (function()
         kv(Net, "  ", 0)
         exportLines("net_katalog.txt", ("== KATALOG Net: %d baris =="):format(#L), L)
         return true, #L
+    end
+
+    -- Detail jalur donasi di modul Net: isi CALLS.Donation, EVENTS.Donated/DonationFull (hanya membaca)
+    function D.netDetail()
+        if not (NetOk and type(Net) == "table") then return false, "modul Net tidak termuat" end
+        local L = {}
+        local function dump(label, v)
+            L[#L + 1] = ("%s = %s"):format(label, ser(v, 0))
+            if type(v) == "table" then
+                for k, val in pairs(v) do
+                    local line = ("    %s: %s"):format(tostring(k), typeof(val) == "function" and "function" or ser(val, 1))
+                    if #line > 300 then line = line:sub(1, 300) .. "..." end
+                    L[#L + 1] = line
+                end
+            end
+        end
+        local calls, events = Net.CALLS, Net.EVENTS
+        if type(calls) == "table" then
+            dump("CALLS.Donation", calls.Donation)
+            dump("CALLS.ItemPick", calls.ItemPick)
+        end
+        if type(events) == "table" then
+            dump("EVENTS.Donated", events.Donated)
+            dump("EVENTS.DonationFull", events.DonationFull)
+        end
+        for _, nm in ipairs({ "donation", "donAnswer", "donated", "donationFull", "take", "took", "drop" }) do
+            local ch = Net[nm]
+            if type(ch) == "table" then
+                local okL, ls = pcall(ch.getListeners)
+                L[#L + 1] = ("Net.%s: listener=%s"):format(nm, okL and (type(ls) == "table" and tostring(#ls) or tostring(ls)) or "?")
+            end
+        end
+        exportLines("net_donasi_detail.txt", ("== DETAIL DONASI Net: %d baris =="):format(#L), L)
+        return true, #L
+    end
+    -- Perekam kanal Net khusus donasi: hook send (nama field terbaca) + dengar balasan/event yang sudah didekode
+    function D.recStartNet()
+        local R = D.Rec
+        if R.on then return false, "sudah merekam" end
+        if not (NetOk and type(Net) == "table") then return false, "modul Net tidak termuat" end
+        if type(hookfunction) ~= "function" then return false, "executor tidak punya hookfunction" end
+        R.lines, R.last, R.per, R.t0 = {}, nil, {}, os.clock()
+        R.netOld = R.netOld or {}
+        local hooked, heard = {}, {}
+        for _, nm in ipairs({ "donation", "take", "drop", "ask", "cycle", "display", "feed" }) do
+            local ch = Net[nm]
+            if type(ch) == "table" and type(ch.send) == "function" then
+                local okW = pcall(function()
+                    local old
+                    old = hookfunction(ch.send, function(...)
+                        if D.Rec.on then pcall(recAdd, game, "NET C>S " .. nm .. ".send", ...) end
+                        return old(...)
+                    end)
+                    R.netOld[#R.netOld + 1] = { fn = ch.send }
+                end)
+                if okW then hooked[#hooked + 1] = nm end
+            end
+        end
+        for _, nm in ipairs({ "donAnswer", "donated", "donationFull", "took", "dropAdded", "dropTaken", "itemsGiven", "inventorySync", "answer", "bagAnswer" }) do
+            local ch = Net[nm]
+            if type(ch) == "table" and type(ch.listen) == "function" then
+                local okL = pcall(ch.listen, function(...)
+                    if D.Rec.on then pcall(recAdd, game, "NET S>C " .. nm, ...) end
+                end)
+                if okL then heard[#heard + 1] = nm end
+            end
+        end
+        R.netHooked, R.on = true, true
+        return true, ("hook send: %s | dengar: %s"):format(table.concat(hooked, ","), table.concat(heard, ","))
     end
 
     function D.testBox()
@@ -12538,6 +12608,26 @@ do (function()
             Callback = function()
                 local ok, n = D.netCatalog()
                 notify("Katalog Net", ok and (tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Detail donasi Net (hanya baca)",
+            Desc = "Isi CALLS.Donation, EVENTS.Donated/DonationFull dan jumlah listener kanal donasi. Tidak memanggil apa pun.",
+            Callback = function()
+                local ok, n = D.netDetail()
+                notify("Detail donasi", ok and (tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Rekam Donasi (Net): MULAI",
+            Desc = "Catat kanal Net donasi dengan nama field terbaca. Lalu donasi MANUAL 1 barang murah, lalu tekan SELESAI + salin.",
+            Callback = function()
+                local ok, why = D.recStartNet()
+                notify("Rekam Donasi", ok and ("Merekam: " .. tostring(why)) or ("Gagal: " .. tostring(why)), 8)
             end,
         })
     end)
