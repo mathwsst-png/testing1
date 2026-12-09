@@ -664,6 +664,8 @@ local State = {
     SelectedId = nil,
     WorldBreakId = nil,           -- satu jenis block foreground dari world aktif
     WorldBreakCollect = false,    -- terpisah dari opsi collect Auto Farm / Clear World
+    MinPlayersOn = false,         -- Auto Break Block: berhenti kalau pemain di world kurang dari MinPlayers
+    MinPlayers = 2,               -- hitungan termasuk dirimu sendiri
     Offsets = {},                 -- tile yang dipilih di Grid
     CalibX = 0,
     CalibY = 0,
@@ -1884,7 +1886,7 @@ Config.add("Farm", State, {
     "Mode", "PlaceMs", "BreakMs", "AfterBreakMs", "HitsOverride", "SelectedId", "Offsets",
     "CalibX", "CalibY", "AntiAfk", "MutePunch", "Visual", "LiteMode", "AutoCollect", "MultiTarget",
     "CollectAround", "CollectRadius", "CollectMode", "FastPunch", "FastPunchHits", "FastPunchMs",
-    "WorldBreakId", "WorldBreakCollect",
+    "WorldBreakId", "WorldBreakCollect", "MinPlayersOn", "MinPlayers",
 })
 Config.add("AutoPlace", AutoPlace, { "BlockId", "PlaceMs", "P1X", "P1Y", "P2X", "P2Y", "Loop", "RespawnOnEmpty", "Chain" })
 Config.add("RouteDrop", RouteDrop, { "TargetId", "PlatformId", "DropX", "DropY", "DropFace", "Direction" })
@@ -5835,6 +5837,49 @@ stopClear = function(reason)
     updateClearStatus()
 end
 
+-- Jumlah pemain di world termasuk dirimu. nil = data pemain belum terbaca (jangan dianggap sendirian).
+function Auto.countPlayers()
+    local o = Refs.Others
+    if not o or type(rawget(o, "list")) ~= "function" then return nil end
+    local ok, list = pcall(o.list)
+    if not ok or type(list) ~= "table" then return nil end
+    local seen, n = {}, 1 -- 1 = dirimu sendiri
+    for _, e in ipairs(list) do
+        local uid = type(e) == "table" and tonumber(e[1] or e.userId)
+        if uid and uid ~= LocalPlayer.UserId and not seen[uid] then
+            seen[uid] = true
+            n += 1
+        end
+    end
+    return n
+end
+
+-- Pemantau jumlah pemain untuk Auto Break Block. Berhenti kalau di bawah minimal selama beberapa detik.
+function Auto.watchMinPlayers(token)
+    task.spawn(function()
+        local lowSince
+        while alive() and Clear.Running and Clear.TargetId and Clear.WatchToken == token do
+            task.wait(1)
+            if not (alive() and Clear.Running and Clear.TargetId and Clear.WatchToken == token) then break end
+            if not State.MinPlayersOn then
+                lowSince = nil
+            else
+                local n = Auto.countPlayers()
+                local need = math.max(math.floor(tonumber(State.MinPlayers) or 2), 1)
+                if n == nil or n >= need then
+                    lowSince = nil
+                else
+                    lowSince = lowSince or os.clock()
+                    if os.clock() - lowSince >= 3 then -- jeda 3 dtk supaya pemain yang sekadar pindah/loading tidak langsung menghentikan
+                        stopClear(("Pemain di world %d, kurang dari minimal %d. Auto Break Block dihentikan."):format(n, need))
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end
+
 local function checkAutoStart()
     if not Refs.World then return "Data world belum ketemu. Tekan 'Hubungkan ke game'" end
     if not Refs.Punch then return "Fungsi pukul game belum ketemu. Tekan 'Hubungkan ke game'" end
@@ -5896,6 +5941,8 @@ local function startClear(targetId)
     Clear.TargetGrid = targetId and Refs.World.fg or nil
     Clear.TargetWorld = targetId and Refs.World.name or nil
     Clear.Running = true
+    Clear.WatchToken = (Clear.WatchToken or 0) + 1
+    if targetId then Auto.watchMinPlayers(Clear.WatchToken) end
     autoBegin()
     setClearVisual()
     updateClearStatus()
@@ -11143,6 +11190,26 @@ do (function()
             end,
         })
     end)
+    safe(function()
+        UI.MinPlayersToggle = controls:Toggle({
+            Title = "Stop kalau pemain di world kurang dari minimal",
+            Desc = "Hitungan termasuk dirimu. Contoh minimal 2: sendirian (1) berhenti, bersama 1 pemain lain (2) lanjut. Kalau data pemain belum terbaca, tidak ikut berhenti.",
+            Value = State.MinPlayersOn == true,
+            Callback = function(on)
+                State.MinPlayersOn = on and true or false
+                if Session.Ready then Config.save(true) end
+            end,
+        })
+    end)
+    addNumber(controls, {
+        Title = "Minimal pemain di world",
+        Desc = "Auto Break Block berhenti kalau jumlah pemain (termasuk kamu) di bawah angka ini selama 3 detik. Bawaan 2.",
+        Min = 2, Max = 20, Step = 1, Default = State.MinPlayers or 2,
+        Callback = function(v)
+            State.MinPlayers = math.floor(v)
+            if Session.Ready then Config.save(true) end
+        end,
+    })
     safe(function()
         UI.WorldBreakToggle = controls:Toggle({
             Title = "Auto Break Block",
