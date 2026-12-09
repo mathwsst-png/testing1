@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec8"
+Session.Build = "2026-12-09-autobox-rec11"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v5.9.0 | Tester",
+    Author = "v6.1.0 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11551,9 +11551,10 @@ do
     -- Dump UI yang sedang tampil (untuk mempelajari dialog Donation Box dan daftar pilih item)
     safe(function()
         controls:Button({
-            Title = "Dump UI game yang tampil",
+            Title = "Rekam alur UI (sama dengan tombol di bawah)",
             Desc = "Tekan ini, lalu dalam 8 detik buka dialog / daftar item di game. Setelah itu tombol dan teks yang terlihat disalin ke clipboard.",
             Callback = function()
+                if Session.BoxStructRun then return Session.BoxStructRun() end
                 notify("Dump UI", "Dump dalam 8 detik: buka dialog / daftar item di game sekarang", 6)
                 task.spawn(function()
                 task.wait(8)
@@ -11627,6 +11628,128 @@ do
             end,
         })
     end)
+
+    -- Dump STRUKTUR UI (MenuGui + Backpack): teks game memakai bitmap, jadi dialog dikenali lewat nama & susunan
+    safe(function()
+        controls:Button({
+            Title = "Rekam alur UI Donation (60 detik)",
+            Desc = "Tekan sekali, tutup menu n4th, lalu lakukan 1 donasi lengkap dalam 60 detik. Setiap tahap dialog dicatat otomatis dan disalin ke clipboard.",
+            Callback = function() Session.BoxStructRun() end,
+        })
+    end)
+    Session.BoxStructRun = function()
+                notify("Perekam UI", "Merekam 60 detik: lakukan alur donasi LENGKAP sekarang (wrench, Give Gift, pilih item, jumlah, konfirmasi)", 8)
+                task.spawn(function()
+                    local lines = {}
+                    local gUp = getupvalues or (debug and debug.getupvalues)
+                    local gCon = getconstants or (debug and debug.getconstants)
+                    local function fninfo(d, ev)
+                        if type(getconnections) ~= "function" then return "" end
+                        local ok, c = pcall(function() return getconnections(d[ev]) end)
+                        if not ok or type(c) ~= "table" or not c[1] then return "" end
+                        local f = c[1].Function
+                        if type(f) ~= "function" then return ev .. ":" .. #c end
+                        local ups, cons = {}, {}
+                        if gUp then pcall(function()
+                            for i, v in pairs(gUp(f)) do
+                                local t = typeof(v)
+                                ups[#ups + 1] = i .. ":" .. t .. ((t == "number" or t == "boolean") and ("=" .. tostring(v)) or (t == "string" and ("=" .. v:sub(1, 16)) or ""))
+                                if #ups >= 10 then break end
+                            end
+                        end) end
+                        if gCon then pcall(function()
+                            for _, v in pairs(gCon(f)) do
+                                if type(v) == "string" then cons[#cons + 1] = v:sub(1, 18) end
+                                if #cons >= 14 then break end
+                            end
+                        end) end
+                        local nm = "?"
+                        pcall(function() nm = tostring(debug.info(f, "n")) end)
+                        return ("%s:%d fn=%s ups[%s] consts[%s]"):format(ev, #c, nm, table.concat(ups, ","), table.concat(cons, ","))
+                    end
+                    local function visibleChain(d)
+                        local p = d
+                        while p and p ~= PlayerGui do
+                            if (p:IsA("GuiObject") and not p.Visible) or (p:IsA("ScreenGui") and not p.Enabled) then return false end
+                            p = p.Parent
+                        end
+                        return true
+                    end
+                    local function path(d) return (d:GetFullName():gsub("^.-PlayerGui%.", "")) end
+                    local function menuSnap()
+                        local snap = {}
+                        local menu = PlayerGui:FindFirstChild("MenuGui")
+                        if menu then
+                            for _, d in ipairs(menu:GetDescendants()) do
+                                if #snap >= 120 then break end
+                                if d:IsA("GuiObject") and visibleChain(d) then
+                                    local extra = ""
+                                    if d:IsA("ImageLabel") or d:IsA("ImageButton") then extra = " img=" .. tostring(d.Image):sub(-24) end
+                                    if d:IsA("TextBox") then extra = " text=" .. tostring(d.Text):sub(1, 20) end
+                                    if d:IsA("TextButton") or d:IsA("ImageButton") then extra = extra .. " | " .. fninfo(d, "Activated") end
+                                    snap[#snap + 1] = ("%s %s%s"):format(d.ClassName, path(d), extra)
+                                end
+                            end
+                        end
+                        return snap
+                    end
+                    -- perekam otomatis: setiap susunan MenuGui berubah, tahap baru dicatat
+                    local lastSig, stage, t0 = nil, 0, os.clock()
+                    while os.clock() - t0 < 60 and stage < 14 do
+                        local snap = menuSnap()
+                        local sigParts = {}
+                        for i, l in ipairs(snap) do sigParts[i] = (l:gsub(" | .*$", "")) end
+                        local sig = table.concat(sigParts, "\n")
+                        if sig ~= lastSig then
+                            lastSig = sig
+                            stage += 1
+                            lines[#lines + 1] = ("### TAHAP %d @ %.1f dtk (MenuGui terlihat: %d elemen)"):format(stage, os.clock() - t0, #snap)
+                            for _, l in ipairs(snap) do lines[#lines + 1] = l end
+                        end
+                        task.wait(0.4)
+                    end
+                    lines[#lines + 1] = "=== Backpack: 3 tombol Grid pertama (anak + fungsi Activated) ==="
+                    local inv = PlayerGui:FindFirstChild("InventoryGui")
+                    local grid = inv and inv:FindFirstChild("Holder") and inv.Holder:FindFirstChild("Backpack")
+                    grid = grid and grid:FindFirstChild("Panel") and grid.Panel:FindFirstChild("Grid")
+                    if grid then
+                        local shown = 0
+                        for i, b in ipairs(grid:GetChildren()) do
+                            if b:IsA("ImageButton") and shown < 3 then
+                                shown += 1
+                                lines[#lines + 1] = ("Grid[%d] %s order=%s | %s"):format(i, b.Name, tostring(b.LayoutOrder), fninfo(b, "Activated"))
+                                for _, c in ipairs(b:GetDescendants()) do
+                                    local t = (c:IsA("TextLabel") and (" text=" .. tostring(c.Text):sub(1, 20))) or (c:IsA("ImageLabel") and (" img=" .. tostring(c.Image):sub(-24))) or ""
+                                    lines[#lines + 1] = ("    %s %s%s"):format(c.ClassName, c.Name, t)
+                                end
+                            end
+                        end
+                    else
+                        lines[#lines + 1] = "(Grid backpack tidak ditemukan)"
+                    end
+                    lines[#lines + 1] = "=== Fungsi Hud / World terkait wrench ==="
+                    for _, nm in ipairs({ "wrenchTile", "onPick", "onDrop" }) do
+                        for tname, t in pairs({ Hud = Refs.Hud, World = Refs.World }) do
+                            local f = type(t) == "table" and rawget(t, nm)
+                            if type(f) == "function" then
+                                local cons = {}
+                                if gCon then pcall(function()
+                                    for _, v in pairs(gCon(f)) do
+                                        if type(v) == "string" then cons[#cons + 1] = v:sub(1, 22) end
+                                        if #cons >= 20 then break end
+                                    end
+                                end) end
+                                lines[#lines + 1] = ("%s.%s consts[%s]"):format(tname, nm, table.concat(cons, ","))
+                            end
+                        end
+                    end
+                    local text = table.concat(lines, "\n")
+                    print("[n4th] Dump struktur:\n" .. text)
+                    local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+                    if clip then pcall(clip, text) notify("Dump struktur", "Disalin (" .. #lines .. " baris)", 3)
+                    else notify("Dump struktur", "Tidak ada clipboard, lihat console F9", 4) end
+                end)
+    end
 
     -- Loop utama: cek terus selama toggle aktif
     task.spawn(function()
