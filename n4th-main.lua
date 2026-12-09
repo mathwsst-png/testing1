@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec13"
+Session.Build = "2026-12-09-autobox-rec14"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.3.0 | Tester",
+    Author = "v6.4.0 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11760,6 +11760,78 @@ do
                   end
                 end)
     end
+
+    -- Dump Grid backpack + daftar fungsi game (untuk mencocokkan tombol grid dengan item dan mencari fungsi donasi)
+    safe(function()
+        controls:Button({
+            Title = "Dump Grid backpack + fungsi game",
+            Desc = "Tekan, lalu dalam 8 detik buka backpack di game. Menyalin isi tombol grid, hubungannya dengan slot item, dan nama fungsi Hud/World/Inv.",
+            Callback = function()
+                notify("Dump Grid", "Dump dalam 8 detik: buka backpack di game sekarang", 6)
+                task.spawn(function()
+                    task.wait(8)
+                    local okAll, errAll = pcall(function()
+                        local lines = {}
+                        local inv = PlayerGui:FindFirstChild("InventoryGui")
+                        local bp = inv and inv:FindFirstChild("Holder") and inv.Holder:FindFirstChild("Backpack")
+                        local grid = bp and bp:FindFirstChild("Panel") and bp.Panel:FindFirstChild("Grid")
+                        if not grid then
+                            lines[#lines + 1] = "Grid backpack tidak ditemukan"
+                        else
+                            local idx = 0
+                            for _, b in ipairs(grid:GetChildren()) do
+                                if b:IsA("ImageButton") then
+                                    idx += 1
+                                    if idx <= 14 then
+                                        local slot = Refs.Inv and Refs.Inv.slots and Refs.Inv.slots[idx]
+                                        local it = slot and slot.id and ItemDB[slot.id]
+                                        lines[#lines + 1] = ("Grid[%d] order=%s vis=%s | slot id=%s n=%s name=%s atlas=%s tx=%s ty=%s"):format(
+                                            idx, tostring(b.LayoutOrder), tostring(b.Visible), tostring(slot and slot.id), tostring(slot and slot.n),
+                                            tostring(it and it.name), tostring(it and it.atlas), tostring(it and it.tx), tostring(it and it.ty))
+                                        for _, c in ipairs(b:GetDescendants()) do
+                                            if c:IsA("ImageLabel") or c:IsA("ImageButton") then
+                                                lines[#lines + 1] = ("    %s %s img=%s off=%s size=%s"):format(c.ClassName, c.Name, tostring(c.Image):sub(-18), tostring(c.ImageRectOffset), tostring(c.ImageRectSize))
+                                            elseif c.Name == "BitmapText" then
+                                                lines[#lines + 1] = "    BitmapText huruf=" .. #c:GetChildren()
+                                            elseif c:IsA("TextLabel") then
+                                                lines[#lines + 1] = "    TextLabel " .. c.Name .. " text=" .. tostring(c.Text):sub(1, 16)
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                            lines[#lines + 1] = ("total tombol grid=%d | slots=%d"):format(idx, Refs.Inv and Refs.Inv.slots and #Refs.Inv.slots or -1)
+                            local ids = {}
+                            for i, slot in ipairs((Refs.Inv and Refs.Inv.slots) or {}) do
+                                if i > 30 then break end
+                                ids[#ids + 1] = tostring(slot.id) .. "x" .. tostring(slot.n)
+                            end
+                            lines[#lines + 1] = "slots 1-30: " .. table.concat(ids, " ")
+                        end
+                        for tname, t in pairs({ Hud = Refs.Hud, World = Refs.World, Inv = Refs.Inv }) do
+                            if type(t) == "table" then
+                                local names = {}
+                                for k, v in pairs(t) do
+                                    if type(k) == "string" and type(v) == "function" then names[#names + 1] = k end
+                                end
+                                table.sort(names)
+                                lines[#lines + 1] = ("Fungsi %s: %s"):format(tname, table.concat(names, ","):sub(1, 1800))
+                            end
+                        end
+                        local text = table.concat(lines, "\n")
+                        print("[n4th] Dump Grid:\n" .. text)
+                        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+                        if clip then pcall(clip, text) notify("Dump Grid", "Disalin (" .. #lines .. " baris)", 3)
+                        else notify("Dump Grid", "Tidak ada clipboard, lihat console F9", 4) end
+                    end)
+                    if not okAll then
+                        warn("[n4th] Dump Grid error: " .. tostring(errAll))
+                        notify("Dump Grid", "Error: " .. tostring(errAll):sub(1, 120), 10)
+                    end
+                end)
+            end,
+        })
+    end)
 
     -- Loop utama: cek terus selama toggle aktif
     task.spawn(function()
