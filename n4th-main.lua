@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix15"
+Session.Build = "2026-12-09-donasi-fix16"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.6-fix15 | Tester",
+    Author = "v6.7.7-fix16 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11853,9 +11853,25 @@ do (function()
             log(("  cocok #%d: pusat=%d,%d jarak ke harapan=%d"):format(i, mx, my, d))
             if not bd or d < bd then best, bd = c, d end
         end
-        if bd > ts0 * 0.75 then
-            log(("Label terdekat terlalu jauh dari harapan (%d px) - batal, jangan klik tile lain"):format(bd))
-            return nil
+        if bd > ts0 * 0.35 then
+            -- box terisi memakai sprite lain, jadi tidak ikut cocok atlas. Tampilkan sprite
+            -- yang sebenarnya ada di posisi harapan, lalu klik posisi harapan itu langsung.
+            log(("Tidak ada label cocok atlas di posisi harapan (terdekat %d px) - kemungkinan box terisi, sprite lain"):format(bd))
+            local seen = 0
+            for _, c in ipairs(par:GetChildren()) do
+                if seen < 8 and c:IsA("ImageLabel") and c.Visible and c.AbsoluteSize.X > 0 and c.AbsoluteSize.X <= 200 then
+                    local mx = c.AbsolutePosition.X + c.AbsoluteSize.X / 2
+                    local my = c.AbsolutePosition.Y + c.AbsoluteSize.Y / 2
+                    if math.abs(mx - ex) < ts0 * 0.4 and math.abs(my - ey) < ts0 * 0.4 then
+                        seen += 1
+                        log(("  label di harapan: pusat=%d,%d rectOff=%d,%d rectSize=%d,%d (tx=%s,ty=%s)"):format(
+                            mx, my, c.ImageRectOffset.X, c.ImageRectOffset.Y, c.ImageRectSize.X, c.ImageRectSize.Y,
+                            tostring(c.ImageRectSize.X > 0 and c.ImageRectOffset.X / c.ImageRectSize.X or "?"),
+                            tostring(c.ImageRectSize.Y > 0 and c.ImageRectOffset.Y / c.ImageRectSize.Y or "?")))
+                    end
+                end
+            end
+            return ex, ey, wf or par
         end
         local ts = best.AbsoluteSize.X
         log(("Kalibrasi: seharusnya selisih tile (%.2f,%.2f), terukur di layar (%.2f,%.2f)"):format(
