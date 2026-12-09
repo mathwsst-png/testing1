@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-donate1"
+Session.Build = "2026-12-09-autobox-donate-fix4"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.5.0 | Tester",
+    Author = "v6.5.0-fix4 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
