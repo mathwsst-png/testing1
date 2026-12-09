@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix23"
+Session.Build = "2026-12-09-donasi-fix24"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.14-fix23 | Tester",
+    Author = "v6.7.15-fix24 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11949,6 +11949,86 @@ do (function()
         return set
     end
 
+    -- ===== PEREKAM REMOTE: catat FireServer/InvokeServer saat kamu donasi manual =====
+    D.Rec = { on = false, hooked = false, lines = {}, last = nil, t0 = 0 }
+    local function ser(v, depth)
+        depth = depth or 0
+        local t = typeof(v)
+        if t == "string" then return ("%q"):format(#v > 60 and (v:sub(1, 60) .. "...") or v) end
+        if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
+        if t == "Vector2" or t == "Vector3" then return t .. "(" .. tostring(v) .. ")" end
+        if t == "Instance" then return "Instance<" .. (pcall(function() return v:GetFullName() end) and v:GetFullName() or "?") .. ">" end
+        if t == "table" then
+            if depth >= 3 then return "{...}" end
+            local parts, n = {}, 0
+            for k, val in pairs(v) do
+                n += 1
+                if n > 12 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = "[" .. ser(k, depth + 1) .. "]=" .. ser(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        return t .. "<" .. tostring(v) .. ">"
+    end
+    local function recAdd(remote, method, ...)
+        local R = D.Rec
+        if #R.lines >= 400 then return end
+        local n = select("#", ...)
+        local args = {}
+        for i = 1, n do args[i] = ser((select(i, ...))) end
+        local sig = remote:GetFullName() .. "|" .. method .. "|" .. table.concat(args, ",")
+        if R.last and R.last.sig == sig then
+            R.last.count += 1
+            R.lines[R.last.idx] = R.last.text .. ("  (x%d)"):format(R.last.count)
+            return
+        end
+        local text = ("[+%.2fs] %s:%s(%s)"):format(os.clock() - R.t0, (remote:GetFullName():gsub("^[%w_]+%.", "")), method,
+            table.concat(args, ", "))
+        R.lines[#R.lines + 1] = text
+        R.last = { sig = sig, count = 1, idx = #R.lines, text = text }
+    end
+    function D.recStart()
+        local R = D.Rec
+        if R.on then return false, "sudah merekam" end
+        if not R.hooked then
+            if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+                return false, "executor tidak punya hookmetamethod/getnamecallmethod"
+            end
+            local old
+            local function hook(self, ...)
+                local method = getnamecallmethod()
+                if D.Rec.on and (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance"
+                    and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
+                    pcall(recAdd, self, method, ...)
+                end
+                return old(self, ...)
+            end
+            local okH, errH = pcall(function()
+                old = hookmetamethod(game, "__namecall", type(newcclosure) == "function" and newcclosure(hook) or hook)
+            end)
+            if not okH then return false, "hook gagal: " .. tostring(errH) end
+            R.hooked = true
+        end
+        R.lines, R.last, R.t0, R.on = {}, nil, os.clock(), true
+        return true
+    end
+    function D.recStop()
+        local R = D.Rec
+        if not R.on then return false, "tidak sedang merekam" end
+        R.on = false
+        local out = { ("== REKAMAN REMOTE: %d baris =="):format(#R.lines) }
+        for _, l in ipairs(R.lines) do out[#out + 1] = l end
+        local text = table.concat(out, "\n")
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if type(clip) == "function" then pcall(clip, text) end
+        pcall(function()
+            if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("n4thOpus") then makefolder("n4thOpus") end
+            writefile("n4thOpus/remote_rekam.txt", text)
+        end)
+        print("[n4th][Rekam]\n" .. text)
+        return true, #R.lines
+    end
+
     function D.testBox()
         if D.Busy then return false, "sedang berjalan" end
         D.Busy = true
@@ -12358,6 +12438,26 @@ do (function()
                 else
                     notify("Auto Donasi", "Hotbar tidak ketemu", 3)
                 end
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Rekam Remote: MULAI",
+            Desc = "Tekan, lalu lakukan donasi MANUAL sekali (buka box > Give Gift > pilih 1 barang murah > konfirmasi). Hanya mencatat, tidak mengubah apa pun.",
+            Callback = function()
+                local ok, why = D.recStart()
+                notify("Rekam Remote", ok and "Merekam... lakukan donasi manual sekarang" or ("Gagal: " .. tostring(why)), 5)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Rekam Remote: SELESAI + salin",
+            Desc = "Hentikan rekaman. Hasil disalin ke clipboard dan disimpan di n4thOpus/remote_rekam.txt.",
+            Callback = function()
+                local ok, n = D.recStop()
+                notify("Rekam Remote", ok and ("Selesai: " .. tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
             end,
         })
     end)
