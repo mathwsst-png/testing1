@@ -11870,15 +11870,46 @@ do (function()
         local sg = pv:FindFirstAncestorWhichIsA("ScreenGui")
         local inset = game:GetService("GuiService"):GetGuiInset()
         local y = py + ((sg and sg.IgnoreGuiInset) and 0 or inset.Y)
-        local ok, err = pcall(function()
+        local errs = {}
+        local function try(name, fn)
+            local ok, err = pcall(fn)
+            if ok then
+                log("  metode klik: " .. name)
+                return true
+            end
+            errs[#errs + 1] = name .. ": " .. tostring(err)
+            return false
+        end
+        -- 1) VIM tanpa SendMouseMoveEvent (yang itu butuh capability RobloxScript)
+        local vimOk = try("VIM tombol saja", function()
             local vim = game:GetService("VirtualInputManager")
-            vim:SendMouseMoveEvent(px, y, game)
-            task.wait(0.05)
             vim:SendMouseButtonEvent(px, y, 0, true, game, 0)
             task.wait(0.07)
             vim:SendMouseButtonEvent(px, y, 0, false, game, 0)
         end)
-        return ok, err
+        if vimOk then return true end
+        -- 2) fungsi mouse bawaan executor
+        if type(mousemoveabs) == "function" and (type(mouse1click) == "function" or type(mouse1press) == "function") then
+            local ok = try("mousemoveabs+mouse1click", function()
+                mousemoveabs(px, y)
+                task.wait(0.05)
+                if type(mouse1click) == "function" then
+                    mouse1click()
+                else
+                    mouse1press(); task.wait(0.07); mouse1release()
+                end
+            end)
+            if ok then return true end
+        end
+        -- 3) VirtualUser
+        local ok3 = try("VirtualUser", function()
+            VirtualUser:CaptureController()
+            VirtualUser:Button1Down(Vector2.new(px, y))
+            task.wait(0.07)
+            VirtualUser:Button1Up(Vector2.new(px, y))
+        end)
+        if ok3 then return true end
+        return false, table.concat(errs, " | ")
     end
 
     function D.snapshot()
