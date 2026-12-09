@@ -11670,7 +11670,7 @@ do (function()
         table.clear(Rec.Hooks)
     end
     safe(function()
-        controls:Toggle({
+        UI.BoxRecToggle = controls:Toggle({
             Title = "Rekam aksi Donation Box",
             Desc = "Nyalakan, lalu donasi 1 item secara manual (wrench box > Give Gift > pilih item > konfirmasi). Setelah itu tekan Salin log dan kirim ke saya.",
             Value = false,
