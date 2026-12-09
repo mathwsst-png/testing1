@@ -11323,7 +11323,6 @@ do (function()
     local function startError()
         if not BoxDrop.Item then return "Pilih item dulu" end
         if not Refs.World or not Refs.Inv or not playerState() then return "Masuk world dan hubungkan referensi game dulu" end
-        if not Refs.Hud or type(rawget(Refs.Hud, "onDrop")) ~= "function" then return "Fungsi drop game belum ketemu" end
         return nil
     end
 
@@ -11438,17 +11437,25 @@ do (function()
         if not d then cancelAll() return 0, "dialog Donation Box tidak muncul" end
         task.wait(0.7) -- tunggu animasi dialog selesai
         d = donationBody() or d
-        local cands = {}
-        for i, b in ipairs(d.buttons) do
-            if i < #d.buttons and letters(b) == 21 then cands[#cands + 1] = b end
+        -- tombol dialog (urut): [21 huruf, 16 huruf, 21 huruf, tutup]. Yang pernah berhasil dicoba duluan,
+        -- lalu tombol 21 huruf, lalu sisanya (selain tombol tutup di paling bawah)
+        local cands, used = {}, {}
+        local function addCand(i)
+            local b = d.buttons[i]
+            if b and i < #d.buttons and not used[i] then used[i] = true cands[#cands + 1] = { b = b, i = i } end
         end
-        if #cands == 0 and #d.buttons >= 2 then cands[1] = d.buttons[1] end
+        if BoxDrop.GiftIdx then addCand(BoxDrop.GiftIdx) end
+        for i, b in ipairs(d.buttons) do if letters(b) == 21 then addCand(i) end end
+        for i = 1, #d.buttons - 1 do addCand(i) end
         local opened
-        for _, b in ipairs(cands) do
+        for _, c in ipairs(cands) do
             if not live() then cancelAll() return 0, "dibatalkan" end
-            fireBtn(b)
+            fireBtn(c.b)
             opened = waitFor(pickGui, 2.5)
-            if opened then break end
+            if opened then BoxDrop.GiftIdx = c.i break end
+            -- tombol itu bukan Give Gift: pastikan dialog Donation masih terbuka sebelum coba tombol berikutnya
+            d = donationBody()
+            if not d then return 0, "dialog Donation tertutup saat mencari tombol Give Gift" end
         end
         if not opened then cancelAll() return 0, "tombol Give Gift tidak ketemu" end
         task.wait(0.5)
@@ -11475,6 +11482,7 @@ do (function()
         prompt = donationBody() or prompt
         local tb = prompt.boxes[1]
         pcall(function() tb.Text = tostring(amount) end)
+        pcall(function() if type(firesignal) == "function" then firesignal(tb.FocusLost, false) end end)
         task.wait(0.3)
         local confirm = prompt.buttons[1]
         if #prompt.buttons < 2 or not confirm then cancelAll() return 0, "tombol konfirmasi tidak ketemu" end
@@ -11532,6 +11540,7 @@ do (function()
                     local reason = startError()
                     if reason then
                         BoxDrop.On = false
+                        BoxDrop.Status = "Gagal: " .. reason
                         notify("Auto Box", reason, 4)
                         UI.later("boxOff", function() UI.BoxToggle:Set(false) end)
                         return
