@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix37"
+Session.Build = "2026-12-09-donasi-fix38"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix37 | Tester",
+    Author = "v6.7.21-fix38 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11390,21 +11390,26 @@ do (function()
             Desc = "Item terpilih yang mencapai 200 langsung di-drop di posisi karakter. Cocok untuk Display Box.",
             Value = false,
             Callback = function(on)
-                BoxDrop.Dbg = ("toggle=%s err=%s"):format(tostring(on), tostring(on and startError() or "-"))
-                if on then
-                    local reason = startError()
-                    if reason then
-                        -- jangan matikan toggle sendiri (bikin tampilan dan script tidak sinkron): tetap aktif dan tunggu syaratnya
-                        BoxDrop.On = true
-                        BoxDrop.NextTry = 0
-                        BoxDrop.Status = "Menunggu: " .. reason
-                        notify("Auto Box", reason .. " (toggle tetap aktif, menunggu)", 4)
-                        return
-                    end
-                end
-                BoxDrop.On = on and true or false
+                -- status On diset PALING DULU (sama seperti toggle Auto donasi), sisanya hanya pelengkap
+                on = on and true or false
+                BoxDrop.On = on
                 BoxDrop.NextTry = 0
-                BoxDrop.Status = on and ("Menunggu item mencapai " .. (BoxDrop.Mode == "display" and 200 or BoxDrop.At)) or "Mati"
+                BoxDrop.Calls = (BoxDrop.Calls or 0) + 1
+                BoxDrop.Dbg = ("toggle=%s panggilan#%d"):format(tostring(on), BoxDrop.Calls)
+                local okCb, errCb = pcall(function()
+                    if on then
+                        local reason = startError()
+                        if reason then
+                            BoxDrop.Status = "Menunggu: " .. reason
+                            notify("Auto Box", reason .. " (toggle tetap aktif, menunggu)", 4)
+                        else
+                            BoxDrop.Status = "Menunggu item mencapai " .. (BoxDrop.Mode == "display" and 200 or BoxDrop.At)
+                        end
+                    else
+                        BoxDrop.Status = "Mati"
+                    end
+                end)
+                if not okCb then BoxDrop.Dbg = BoxDrop.Dbg .. " ERR=" .. tostring(errCb) end
             end,
         })
     end)
@@ -11517,6 +11522,7 @@ do (function()
                 I18N.T(BoxDrop.Status),
                 "Item: " .. (BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/" .. (BoxDrop.Mode == "display" and 200 or BoxDrop.At)) or "belum dipilih"),
                 "Tujuan: " .. (BoxDrop.Mode == "display" and "Display Box (drop)" or "Donation Box (Net)"),
+                "Build: " .. tostring(Session.Build),
                 "Aktif: " .. (BoxDrop.On and "ya" or "tidak") .. (BoxDrop.Dbg and (" | " .. BoxDrop.Dbg) or ""),
                 (BoxDrop.On and BoxDrop.Block ~= "") and ("Penghalang: " .. BoxDrop.Block) or "Penghalang: -",
                 ("Total dimasukkan: %d"):format(BoxDrop.Total),
