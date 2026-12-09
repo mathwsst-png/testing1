@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix30"
+Session.Build = "2026-12-09-donasi-fix31"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix30 | Tester",
+    Author = "v6.7.21-fix31 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12302,6 +12302,148 @@ do (function()
         return res, why
     end
 
+    -- ===== Tes 4: AUTO DONASI (satu putaran). Pemicu: jumlah item terdaftar >= batas. =====
+    -- Konfigurasi (isi sebelum menjalankan script):
+    --   getgenv().N4TH_DONATE_IDS      = { 100, 101 }  -- id item yang boleh didonasikan (wajib)
+    --   getgenv().N4TH_DONATE_AT       = 150           -- mulai donasi kalau jumlah >= ini (default 150)
+    --   getgenv().N4TH_DONATE_KEEP     = 0             -- sisakan sebanyak ini (default 0)
+    --   getgenv().N4TH_DONATE_PER      = 200           -- jumlah per hadiah (default 200)
+    --   getgenv().N4TH_DONATE_MAXGIFTS = 3             -- batas hadiah per putaran, pengaman (default 3)
+    -- Box ditolak / penuh (count >= max) ditandai buruk, lalu pindah ke box terdekat berikutnya.
+    function D.netAsk(tbl)
+        D.GiveInbox = D.GiveInbox or {}
+        if not D.GiveListening then
+            D.GiveListening = pcall(Net.donAnswer.listen, function(msg)
+                if type(msg) == "table" and msg.seq then D.GiveInbox[msg.seq] = msg end
+            end)
+        end
+        if not D.GiveListening then return nil, "gagal memasang listener donAnswer" end
+        D.GiveSeq = (D.GiveSeq or 50000) + 1
+        local seq = D.GiveSeq
+        tbl.seq = seq
+        D.GiveInbox[seq] = nil
+        local okS, errS = pcall(Net.donation.send, tbl)
+        if not okS then return nil, "send gagal: " .. tostring(errS) end
+        local t0 = os.clock()
+        while os.clock() - t0 < 4 do
+            if D.GiveInbox[seq] then return D.GiveInbox[seq] end
+            task.wait(0.05)
+        end
+        return nil, "tidak ada balasan dalam 4 detik"
+    end
+
+    function D.goNearBox(box)
+        local s = D.player()
+        if not s then return false, "karakter tidak terbaca" end
+        local d = math.sqrt((box.x + 0.5 - s.x) ^ 2 + (box.y + 0.5 - (s.y - 0.475)) ^ 2)
+        local R = 2.5
+        if Refs.Hud and type(Refs.Hud.punchRange) == "function" then
+            local okR, r = pcall(Refs.Hud.punchRange)
+            if okR and type(r) == "number" and r > 0 then R = r end
+        end
+        if d <= R - 0.4 then return true end
+        for _, dx in ipairs({ -1, 1, -2, 2, -3, 3 }) do
+            if Auto.walkTo(box.x + dx, box.y, 15) then task.wait(0.4) return true end
+        end
+        return false, "tidak bisa jalan ke dekat box"
+    end
+
+    function D.autoGive()
+        if D.Busy then return false, "sedang berjalan" end
+        D.Busy = true
+        D.Log = {}
+        local totalGifts = 0
+        local ok, res, why = pcall(function()
+            if not (NetOk and type(Net) == "table" and type(Net.donation) == "table" and type(Net.donation.send) == "function"
+                and type(Net.donAnswer) == "table" and type(Net.donAnswer.listen) == "function") then
+                return false, "Net.donation / Net.donAnswer tidak tersedia"
+            end
+            if not Refs.World or not Refs.Inv then return false, "world / inventori belum terbaca" end
+            local g = getgenv and getgenv() or {}
+            local ids = g.N4TH_DONATE_IDS
+            if type(ids) ~= "table" or #ids == 0 then return false, "isi getgenv().N4TH_DONATE_IDS = { id, ... } dulu" end
+            local at = tonumber(g.N4TH_DONATE_AT) or 150
+            local keep = tonumber(g.N4TH_DONATE_KEEP) or 0
+            local per = math.max(1, math.min(200, math.floor(tonumber(g.N4TH_DONATE_PER) or 200)))
+            local maxGifts = math.floor(tonumber(g.N4TH_DONATE_MAXGIFTS) or 3)
+
+            local boxes = D.findBoxes()
+            log(("Donation Box ditemukan: %d"):format(#boxes))
+            if #boxes == 0 then return false, "tidak ada Donation Box di world ini" end
+            local bad = {}
+            local function key(b) return b.x .. "," .. b.y end
+            local function sortedBoxes()
+                local s = D.player()
+                local cx, cy = s and s.x or 0, s and (s.y - 0.475) or 0
+                for _, b in ipairs(boxes) do b.d = math.sqrt((b.x + 0.5 - cx) ^ 2 + (b.y + 0.5 - cy) ^ 2) end
+                table.sort(boxes, function(a, b) return a.d < b.d end)
+                return boxes
+            end
+
+            for _, id in ipairs(ids) do
+                local left = invCount(id)
+                log(("== item %s [%s]: punya %d, batas %d =="):format(tostring(itemName(id)), tostring(id), left, at))
+                while left >= at and left > keep and totalGifts < maxGifts do
+                    local n = math.min(per, left - keep)
+                    local done = false
+                    for _, box in ipairs(sortedBoxes()) do
+                        if not bad[key(box)] then
+                            local okN, eN = D.goNearBox(box)
+                            if not okN then
+                                log(("box (%d,%d): %s"):format(box.x, box.y, tostring(eN)))
+                                bad[key(box)] = true
+                            else
+                                local r1, e1 = D.netAsk({ x = box.x, y = box.y })
+                                if not r1 then
+                                    log(("box (%d,%d): buka gagal: %s"):format(box.x, box.y, tostring(e1)))
+                                    bad[key(box)] = true
+                                else
+                                    local v = r1.view
+                                    if type(v) == "table" then
+                                        log(("box (%d,%d): count=%s/%s mine=%s each=%s"):format(box.x, box.y,
+                                            tostring(v.count), tostring(v.max), tostring(v.mine), tostring(v.each)))
+                                    end
+                                    if type(v) == "table" and type(v.count) == "number" and type(v.max) == "number" and v.count >= v.max then
+                                        log("  box penuh, pindah")
+                                        bad[key(box)] = true
+                                    else
+                                        local r2, e2 = D.netAsk({ x = box.x, y = box.y, n = n, note = "", give = id })
+                                        if r2 and type(r2.given) == "table" and r2.given.id == id then
+                                            totalGifts += 1
+                                            left -= (tonumber(r2.given.n) or n)
+                                            log(("  BERHASIL: id=%s n=%s (hadiah ke-%d)"):format(tostring(id), tostring(r2.given.n), totalGifts))
+                                            done = true
+                                            break
+                                        else
+                                            log("  ditolak/tidak ada balasan: " .. (r2 and ser(r2, 0) or tostring(e2)) .. " -> pindah box")
+                                            bad[key(box)] = true
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    if not done then
+                        return totalGifts > 0, (totalGifts > 0 and "sebagian terkirim, semua box ditolak/penuh" or "semua box ditolak/penuh, tidak ada yang terkirim")
+                    end
+                    task.wait(0.3)
+                end
+            end
+            if totalGifts >= maxGifts then return true, ("batas %d hadiah per putaran tercapai"):format(maxGifts) end
+            return true, totalGifts > 0 and ("selesai, %d hadiah terkirim"):format(totalGifts) or "tidak ada item yang mencapai batas"
+        end)
+        D.Busy = false
+        if not ok then
+            log("ERROR: " .. tostring(res))
+            res, why = false, tostring(res)
+        end
+        if not res then log("GAGAL: " .. tostring(why)) end
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
+        D.Status = res and ("OK: " .. tostring(why)) or ("Gagal: " .. tostring(why))
+        return res, why
+    end
+
     function D.testBox()
         if D.Busy then return false, "sedang berjalan" end
         D.Busy = true
@@ -12732,6 +12874,18 @@ do (function()
                 task.spawn(function()
                     D.testGive()
                     notify("Donasi Net", D.Status, 6)
+                end)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Tes 4: Auto donasi (satu putaran)",
+            Desc = "Donasi item di getgenv().N4TH_DONATE_IDS yang jumlahnya >= N4TH_DONATE_AT (default 150), maks N4TH_DONATE_MAXGIFTS hadiah (default 3). Pindah box kalau ditolak/penuh.",
+            Callback = function()
+                task.spawn(function()
+                    D.autoGive()
+                    notify("Auto Donasi", D.Status, 6)
                 end)
             end,
         })
