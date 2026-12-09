@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix10"
+Session.Build = "2026-12-09-donasi-fix11"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.1-fix10 | Tester",
+    Author = "v6.7.2-fix11 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11470,6 +11470,15 @@ do (function()
     local function log(t)
         D.Log[#D.Log + 1] = t
         print("[n4th][Donasi] " .. t)
+        -- tulis ke file tiap baris: kalau proses menggantung, log tetap ada
+        if type(writefile) == "function" then
+            pcall(function()
+                if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("n4thOpus") then
+                    makefolder("n4thOpus")
+                end
+                writefile("n4thOpus/donasi_log.txt", table.concat(D.Log, "\n"))
+            end)
+        end
     end
     local function short(o)
         return (o:GetFullName():gsub("^Players%.[^%.]+%.", ""))
@@ -11751,14 +11760,18 @@ do (function()
                     keys[#keys + 1] = tostring(k) .. "=" .. ((tv == "table" or tv == "function") and tv or tostring(v))
                 end
                 table.sort(keys)
-                log("  data item: " .. table.concat(keys, ", "))
+                for i = 1, #keys, 4 do
+                    log("  data item: " .. table.concat(keys, ", ", i, math.min(i + 3, #keys)))
+                end
             end
+            log("[langkah] hitung jangkauan")
             -- jalan mendekat kalau di luar jangkauan
             local R = 2.5
             if Refs.Hud and type(Refs.Hud.punchRange) == "function" then
                 local okR, r = pcall(Refs.Hud.punchRange)
                 if okR and type(r) == "number" and r > 0 then R = r end
             end
+            log(("[langkah] R=%.1f, jarak=%.1f"):format(R, box0.d))
             if box0.d > R - 0.4 then
                 log(("Di luar jangkauan (%.1f > %.1f), jalan mendekat"):format(box0.d, R))
                 local walked = false
@@ -11782,6 +11795,7 @@ do (function()
             local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
             log(("Klik tile (%d,%d) di layar (%d,%d), viewport %dx%d"):format(box0.x, box0.y, px, py, vp.X, vp.Y))
             if px < 0 or py < 0 or px > vp.X or py > vp.Y then return false, "box di luar layar" end
+            log("[langkah] snapshot UI sebelum klik")
             local before = D.snapshot()
             local clicked, err = D.clickAt(px, py, pv)
             log("Klik terkirim: " .. tostring(clicked) .. (err and (" | " .. tostring(err)) or ""))
@@ -11830,6 +11844,21 @@ do (function()
                         pcall(function() UI.DonateStatus:SetDesc(D.Status .. "\nLog disalin ke clipboard & console (F9)") end)
                     end
                 end)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Tandai: slot 1 SEKARANG sudah Wrench",
+            Desc = "Pakai kalau slot 1 sudah Wrench sebelum Tes 2, supaya tidak ditekan lagi (itu malah mengubahnya jadi Fist).",
+            Callback = function()
+                local bar = D.hotbar()
+                if bar then
+                    D.WrenchSig = D.sig(bar[1])
+                    notify("Auto Donasi", "Sidik jari Wrench disimpan", 3)
+                else
+                    notify("Auto Donasi", "Hotbar tidak ketemu", 3)
+                end
             end,
         })
     end)
