@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix29"
+Session.Build = "2026-12-09-donasi-fix30"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.20-fix29 | Tester",
+    Author = "v6.7.21-fix30 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12257,6 +12257,14 @@ do (function()
             if type(view) == "table" then
                 log(("  isi box: count=%s max=%s mine=%s each=%s owner=%s"):format(tostring(view.count), tostring(view.max),
                     tostring(view.mine), tostring(view.each), tostring(view.owner)))
+                if type(view.gifts) == "table" then
+                    local gi = 0
+                    for k, g in pairs(view.gifts) do
+                        gi += 1
+                        if gi > 5 then log("  ... gifts dipotong 5") break end
+                        log(("  gifts[%s] = %s"):format(tostring(k), ser(g, 1)))
+                    end
+                end
             end
             local id = getgenv and getgenv().N4TH_DONATE_ID
             local n = (getgenv and getgenv().N4TH_DONATE_N) or 1
