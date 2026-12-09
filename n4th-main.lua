@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec11"
+Session.Build = "2026-12-09-autobox-rec12"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.1.0 | Tester",
+    Author = "v6.2.0 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11640,7 +11640,9 @@ do
     Session.BoxStructRun = function()
                 notify("Perekam UI", "Merekam 60 detik: lakukan alur donasi LENGKAP sekarang (wrench, Give Gift, pilih item, jumlah, konfirmasi)", 8)
                 task.spawn(function()
+                  local okAll, errAll = pcall(function()
                     local lines = {}
+                    local clipFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
                     local gUp = getupvalues or (debug and debug.getupvalues)
                     local gCon = getconstants or (debug and debug.getconstants)
                     local function fninfo(d, ev)
@@ -11705,6 +11707,8 @@ do
                             stage += 1
                             lines[#lines + 1] = ("### TAHAP %d @ %.1f dtk (MenuGui terlihat: %d elemen)"):format(stage, os.clock() - t0, #snap)
                             for _, l in ipairs(snap) do lines[#lines + 1] = l end
+                            if clipFn then pcall(clipFn, table.concat(lines, "\n")) end -- salin tiap tahap baru
+                            notify("Perekam UI", ("Tahap %d tercatat dan disalin"):format(stage), 2)
                         end
                         task.wait(0.4)
                     end
@@ -11748,6 +11752,11 @@ do
                     local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
                     if clip then pcall(clip, text) notify("Dump struktur", "Disalin (" .. #lines .. " baris)", 3)
                     else notify("Dump struktur", "Tidak ada clipboard, lihat console F9", 4) end
+                  end)
+                  if not okAll then
+                      warn("[n4th] Perekam UI error: " .. tostring(errAll))
+                      notify("Perekam UI", "Error: " .. tostring(errAll):sub(1, 120), 10)
+                  end
                 end)
     end
 
