@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix34"
+Session.Build = "2026-12-09-donasi-fix35"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix34 | Tester",
+    Author = "v6.7.21-fix35 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11287,7 +11287,7 @@ end)() end
 -- Pilih satu item di backpack (seed / block / bg apa saja). Begitu jumlahnya mencapai 200,
 -- langsung dimasukkan ke box. Tujuan (dropdown): "Donation Box (Net)" = kirim lewat Net.donation ke Donation Box terdekat
 -- (jalan sendiri, pindah box kalau ditolak/penuh), atau "Display Box (drop)" = drop di posisi karakter (berdiri di dekat Display Box).
-Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0, Mode = "donation" }
+Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0, Mode = "donation", At = 200 }
 do (function()
     local BoxDrop = Session.BoxDrop
     local NONE = "(belum dipilih)"
@@ -11359,8 +11359,8 @@ do (function()
         local ok, err = pcall(function()
             local D = Session.Donate
             if not (D and D.autoGive) then failure = "Modul donasi belum siap" return end
-            BoxDrop.Status = "Donasi " .. itemName(id) .. " x200 ke Donation Box"
-            local res, why, ex, donated = D.autoGive({ loop = true, ids = { id }, at = 200, per = 200, keep = 0, maxGifts = 1 })
+            BoxDrop.Status = "Donasi " .. itemName(id) .. " x" .. BoxDrop.At .. " ke Donation Box"
+            local res, why, ex, donated = D.autoGive({ loop = true, ids = { id }, at = BoxDrop.At, per = BoxDrop.At, keep = 0, maxGifts = 1 })
             BoxDrop.Total += (donated or 0)
             exhausted = ex
             if not res then failure = tostring(why) end
@@ -11372,7 +11372,7 @@ do (function()
             BoxDrop.Status = "Semua Donation Box penuh/menolak, menunggu"
         else
             BoxDrop.Status = failure and ("Gagal: " .. failure)
-                or (BoxDrop.On and "Menunggu item mencapai 200" or "Mati")
+                or (BoxDrop.On and ("Menunggu item mencapai " .. BoxDrop.At) or "Mati")
         end
         if failure and not exhausted and os.clock() - (BoxDrop.NotifyAt or 0) > 30 then
             BoxDrop.NotifyAt = os.clock()
@@ -11402,7 +11402,7 @@ do (function()
                 end
                 BoxDrop.On = on and true or false
                 BoxDrop.NextTry = 0
-                BoxDrop.Status = on and "Menunggu item mencapai 200" or "Mati"
+                BoxDrop.Status = on and ("Menunggu item mencapai " .. (BoxDrop.Mode == "display" and 200 or BoxDrop.At)) or "Mati"
             end,
         })
     end)
@@ -11459,6 +11459,18 @@ do (function()
     end)
 
     safe(function()
+        addNumber(controls, {
+            Title = "Donasi kalau jumlah >=",
+            Desc = "Hanya untuk Donation Box. 200 = tunggu penuh 1 stack. Turunkan (mis. 5) untuk tes. Jumlah yang dikirim sama dengan angka ini.",
+            Min = 1, Max = 200, Step = 1, Default = BoxDrop.At,
+            Callback = function(v)
+                BoxDrop.At = math.max(1, math.min(200, math.floor(v)))
+                BoxDrop.NextTry = 0
+            end,
+        })
+    end)
+
+    safe(function()
         controls:Button({
             Title = "Refresh daftar backpack",
             Callback = function() UI.later("boxRefresh", function() UI.BoxRefresh(true) end) end,
@@ -11474,10 +11486,11 @@ do (function()
                 local ok, err = pcall(function()
                     local reason = startError()
                     if reason then BoxDrop.Status = reason return end
-                    if invCount(BoxDrop.Item) >= 200 then
+                    local need = BoxDrop.Mode == "display" and 200 or BoxDrop.At
+                    if invCount(BoxDrop.Item) >= need then
                         if BoxDrop.Mode == "display" then dropToBox() else donateToBox() end
                     else
-                        BoxDrop.Status = "Menunggu item mencapai 200"
+                        BoxDrop.Status = "Menunggu item mencapai " .. need
                     end
                 end)
                 if not ok then
@@ -11493,7 +11506,7 @@ do (function()
         while alive() do
             local text = table.concat({
                 I18N.T(BoxDrop.Status),
-                "Item: " .. (BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/200") or "belum dipilih"),
+                "Item: " .. (BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/" .. (BoxDrop.Mode == "display" and 200 or BoxDrop.At)) or "belum dipilih"),
                 "Tujuan: " .. (BoxDrop.Mode == "display" and "Display Box (drop)" or "Donation Box (Net)"),
                 ("Total dimasukkan: %d"):format(BoxDrop.Total),
             }, "\n")
