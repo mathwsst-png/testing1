@@ -11287,7 +11287,7 @@ end)() end
 -- Pilih satu item di backpack (seed / block / bg apa saja). Begitu jumlahnya mencapai 200,
 -- langsung di-drop di posisi karakter. Berdiri di dekat Display Box: item yang di-drop masuk ke box.
 Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0 }
-do
+do (function()
     local BoxDrop = Session.BoxDrop
     local NONE = "(belum dipilih)"
 
@@ -12038,7 +12038,7 @@ do
             task.wait(0.5)
         end
     end)
-end
+end)() end
 
 -- ===== TAB: CLEAR WORLD =====
 local ClearTab = makeTab("Clear World", "eraser", "farm")
