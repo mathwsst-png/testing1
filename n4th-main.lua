@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix33"
+Session.Build = "2026-12-09-donasi-fix34"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix33 | Tester",
+    Author = "v6.7.21-fix34 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11285,8 +11285,9 @@ end)() end
 
 -- ===== TAB: AUTO BOX (Display Box) =====
 -- Pilih satu item di backpack (seed / block / bg apa saja). Begitu jumlahnya mencapai 200,
--- langsung di-drop di posisi karakter. Berdiri di dekat Display Box: item yang di-drop masuk ke box.
-Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0 }
+-- langsung dimasukkan ke box. Tujuan (dropdown): "Donation Box (Net)" = kirim lewat Net.donation ke Donation Box terdekat
+-- (jalan sendiri, pindah box kalau ditolak/penuh), atau "Display Box (drop)" = drop di posisi karakter (berdiri di dekat Display Box).
+Session.BoxDrop = { On = false, Busy = false, Item = nil, Total = 0, Status = "Mati", NextTry = 0, Mode = "donation" }
 do (function()
     local BoxDrop = Session.BoxDrop
     local NONE = "(belum dipilih)"
@@ -11348,6 +11349,34 @@ do (function()
         if failure and os.clock() - (BoxDrop.NotifyAt or 0) > 30 then
             BoxDrop.NotifyAt = os.clock()
             notify("Auto Box", "Gagal: " .. failure .. ". Pastikan berdiri di dekat Display Box.", 4)
+        end
+    end
+
+    local function donateToBox()
+        BoxDrop.Busy = true
+        local id = BoxDrop.Item
+        local failure, exhausted
+        local ok, err = pcall(function()
+            local D = Session.Donate
+            if not (D and D.autoGive) then failure = "Modul donasi belum siap" return end
+            BoxDrop.Status = "Donasi " .. itemName(id) .. " x200 ke Donation Box"
+            local res, why, ex, donated = D.autoGive({ loop = true, ids = { id }, at = 200, per = 200, keep = 0, maxGifts = 1 })
+            BoxDrop.Total += (donated or 0)
+            exhausted = ex
+            if not res then failure = tostring(why) end
+        end)
+        if not ok then failure = tostring(err) end
+        BoxDrop.Busy = false
+        BoxDrop.NextTry = os.clock() + (exhausted and 10 or failure and 2 or 0.3)
+        if exhausted then
+            BoxDrop.Status = "Semua Donation Box penuh/menolak, menunggu"
+        else
+            BoxDrop.Status = failure and ("Gagal: " .. failure)
+                or (BoxDrop.On and "Menunggu item mencapai 200" or "Mati")
+        end
+        if failure and not exhausted and os.clock() - (BoxDrop.NotifyAt or 0) > 30 then
+            BoxDrop.NotifyAt = os.clock()
+            notify("Auto Box", "Gagal: " .. failure, 4)
         end
     end
 
@@ -11416,6 +11445,20 @@ do (function()
     end)
 
     safe(function()
+        controls:Dropdown({
+            Title = "Tujuan",
+            Desc = "Donation Box: kirim lewat jaringan ke Donation Box terdekat (jalan sendiri). Display Box: drop di posisi karakter.",
+            Values = { "Donation Box (Net)", "Display Box (drop)" },
+            Value = "Donation Box (Net)",
+            Callback = function(option)
+                if type(option) == "table" then option = option[1] end
+                BoxDrop.Mode = tostring(option or ""):find("Display", 1, true) and "display" or "donation"
+                BoxDrop.NextTry = 0
+            end,
+        })
+    end)
+
+    safe(function()
         controls:Button({
             Title = "Refresh daftar backpack",
             Callback = function() UI.later("boxRefresh", function() UI.BoxRefresh(true) end) end,
@@ -11432,7 +11475,7 @@ do (function()
                     local reason = startError()
                     if reason then BoxDrop.Status = reason return end
                     if invCount(BoxDrop.Item) >= 200 then
-                        dropToBox()
+                        if BoxDrop.Mode == "display" then dropToBox() else donateToBox() end
                     else
                         BoxDrop.Status = "Menunggu item mencapai 200"
                     end
@@ -11451,6 +11494,7 @@ do (function()
             local text = table.concat({
                 I18N.T(BoxDrop.Status),
                 "Item: " .. (BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/200") or "belum dipilih"),
+                "Tujuan: " .. (BoxDrop.Mode == "display" and "Display Box (drop)" or "Donation Box (Net)"),
                 ("Total dimasukkan: %d"):format(BoxDrop.Total),
             }, "\n")
             if UI.BoxStatus and text ~= BoxDrop.Shown then
@@ -12363,6 +12407,7 @@ do (function()
         if not opts.loop or #D.Log > 200 then D.Log = {} end
         local totalGifts = 0
         local exhausted = false
+        local donated = 0
         local ok, res, why = pcall(function()
             if not (NetOk and type(Net) == "table" and type(Net.donation) == "table" and type(Net.donation.send) == "function"
                 and type(Net.donAnswer) == "table" and type(Net.donAnswer.listen) == "function") then
@@ -12370,17 +12415,31 @@ do (function()
             end
             if not Refs.World or not Refs.Inv then return false, "world / inventori belum terbaca" end
             local g = getgenv and getgenv() or {}
-            local ids = g.N4TH_DONATE_IDS
+            local ids = opts.ids or g.N4TH_DONATE_IDS
             if type(ids) ~= "table" or #ids == 0 then return false, "isi getgenv().N4TH_DONATE_IDS = { id, ... } dulu" end
             local at = opts.at or tonumber(g.N4TH_DONATE_AT) or 150
-            local keep = tonumber(g.N4TH_DONATE_KEEP) or 0
-            local per = math.max(1, math.min(200, math.floor(tonumber(g.N4TH_DONATE_PER) or 200)))
-            local maxGifts = math.floor(tonumber(g.N4TH_DONATE_MAXGIFTS) or 3)
+            local keep = opts.keep or tonumber(g.N4TH_DONATE_KEEP) or 0
+            local per = math.max(1, math.min(200, math.floor(opts.per or tonumber(g.N4TH_DONATE_PER) or 200)))
+            local maxGifts = math.floor(opts.maxGifts or tonumber(g.N4TH_DONATE_MAXGIFTS) or 3)
 
-            local boxes = D.findBoxes()
-            log(("Donation Box ditemukan: %d"):format(#boxes))
+            local boxes
+            local c = D.BoxCache
+            if opts.loop and c and c.world == Refs.World and os.clock() - c.t < 60 and #c.list > 0 then
+                boxes = c.list
+            else
+                boxes = D.findBoxes()
+                D.BoxCache = { world = Refs.World, list = boxes, t = os.clock() }
+                log(("Donation Box ditemukan: %d"):format(#boxes))
+            end
             if #boxes == 0 then return false, "tidak ada Donation Box di world ini" end
-            local bad = {}
+            -- mode loop: box yang menolak/penuh diingat selama N4TH_DONATE_WAIT detik (default 120), tidak dicoba tiap putaran
+            D.BoxBad = D.BoxBad or {}
+            local store = opts.loop and D.BoxBad or {}
+            local waitSec = tonumber(g.N4TH_DONATE_WAIT) or 120
+            local bad = setmetatable({}, {
+                __index = function(_, k) return (store[k] or 0) > os.clock() end,
+                __newindex = function(_, k, v) store[k] = v and (os.clock() + waitSec) or nil end,
+            })
             local function key(b) return b.x .. "," .. b.y end
             local function sortedBoxes()
                 local s = D.player()
@@ -12422,6 +12481,7 @@ do (function()
                                         if r2 and type(r2.given) == "table" and r2.given.id == id then
                                             totalGifts += 1
                                             local gotN = tonumber(r2.given.n) or n
+                                            donated += gotN
                                             left -= gotN
                                             -- sinkronkan tampilan tas: kalau client belum mengurangi sendiri, kurangi seperti Auto Recycle
                                             task.wait(0.25)
@@ -12464,7 +12524,7 @@ do (function()
             if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
         end
         D.Status = res and ("OK: " .. tostring(why)) or ("Gagal: " .. tostring(why))
-        return res, why, exhausted
+        return res, why, exhausted, donated
     end
 
     -- Auto donasi berjalan terus. Pemicu: item terdaftar >= N4TH_DONATE_AT, atau tas penuh (donasikan sisa item terdaftar).
