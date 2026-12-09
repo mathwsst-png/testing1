@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix14"
+Session.Build = "2026-12-09-donasi-fix15"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.5-fix14 | Tester",
+    Author = "v6.7.6-fix15 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11836,21 +11836,31 @@ do (function()
             local vp = workspace.CurrentCamera.ViewportSize
             cx, cy = vp.X / 2, vp.Y / 2
         end
+        -- posisi layar yang DIHARAPKAN untuk box target (pusat layar = pemain)
+        local pl = D.player()
+        local ts0 = matches[1].AbsoluteSize.X
+        local ex, ey = cx, cy
+        if pl then
+            ex = cx + (box0.x + 0.5 - pl.x) * ts0
+            ey = cy + (box0.y + 0.5 - (pl.y - 0.475)) * ts0
+        end
+        log(("Posisi harapan box (%d,%d): layar %d,%d"):format(box0.x, box0.y, ex, ey))
         local best, bd
         for i, c in ipairs(matches) do
             local mx = c.AbsolutePosition.X + c.AbsoluteSize.X / 2
             local my = c.AbsolutePosition.Y + c.AbsoluteSize.Y / 2
-            local d = math.sqrt((mx - cx) ^ 2 + (my - cy) ^ 2)
-            if i <= 6 then log(("  cocok #%d: pusat=%d,%d ukuran=%d jarak ke pusat=%d"):format(i, mx, my, c.AbsoluteSize.X, d)) end
+            local d = math.sqrt((mx - ex) ^ 2 + (my - ey) ^ 2)
+            log(("  cocok #%d: pusat=%d,%d jarak ke harapan=%d"):format(i, mx, my, d))
             if not bd or d < bd then best, bd = c, d end
         end
-        local ts = best.AbsoluteSize.X
-        local s = D.player()
-        if s then
-            log(("Kalibrasi: seharusnya selisih tile (%.2f,%.2f), terukur di layar (%.2f,%.2f)"):format(
-                box0.x + 0.5 - s.x, box0.y + 0.5 - (s.y - 0.475),
-                (best.AbsolutePosition.X + ts / 2 - cx) / ts, (best.AbsolutePosition.Y + best.AbsoluteSize.Y / 2 - cy) / ts))
+        if bd > ts0 * 0.75 then
+            log(("Label terdekat terlalu jauh dari harapan (%d px) - batal, jangan klik tile lain"):format(bd))
+            return nil
         end
+        local ts = best.AbsoluteSize.X
+        log(("Kalibrasi: seharusnya selisih tile (%.2f,%.2f), terukur di layar (%.2f,%.2f)"):format(
+            (ex - cx) / ts, (ey - cy) / ts,
+            (best.AbsolutePosition.X + ts / 2 - cx) / ts, (best.AbsolutePosition.Y + ts / 2 - cy) / ts))
         return best.AbsolutePosition.X + best.AbsoluteSize.X / 2,
             best.AbsolutePosition.Y + best.AbsoluteSize.Y / 2, best
     end
