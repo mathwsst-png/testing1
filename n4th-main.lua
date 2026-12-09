@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix35"
+Session.Build = "2026-12-09-donasi-fix36"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.21-fix35 | Tester",
+    Author = "v6.7.21-fix36 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11390,6 +11390,7 @@ do (function()
             Desc = "Item terpilih yang mencapai 200 langsung di-drop di posisi karakter. Cocok untuk Display Box.",
             Value = false,
             Callback = function(on)
+                BoxDrop.Dbg = ("toggle=%s err=%s"):format(tostring(on), tostring(on and startError() or "-"))
                 if on then
                     local reason = startError()
                     if reason then
@@ -11504,10 +11505,19 @@ do (function()
 
     task.spawn(function()
         while alive() do
+            local block = {}
+            if not Session.Ready then block[#block + 1] = "Session belum siap" end
+            if Guard.Mode ~= "idle" then block[#block + 1] = "Guard=" .. tostring(Guard.Mode) end
+            if Pabrik.Traveling then block[#block + 1] = "Pabrik sedang jalan" end
+            if AutoDrop.Busy then block[#block + 1] = "Auto Drop sibuk" end
+            if BoxDrop.Busy then block[#block + 1] = "sedang donasi" end
+            BoxDrop.Block = table.concat(block, ", ")
             local text = table.concat({
                 I18N.T(BoxDrop.Status),
                 "Item: " .. (BoxDrop.Item and (itemName(BoxDrop.Item) .. " " .. invCount(BoxDrop.Item) .. "/" .. (BoxDrop.Mode == "display" and 200 or BoxDrop.At)) or "belum dipilih"),
                 "Tujuan: " .. (BoxDrop.Mode == "display" and "Display Box (drop)" or "Donation Box (Net)"),
+                "Aktif: " .. (BoxDrop.On and "ya" or "tidak") .. (BoxDrop.Dbg and (" | " .. BoxDrop.Dbg) or ""),
+                (BoxDrop.On and BoxDrop.Block ~= "") and ("Penghalang: " .. BoxDrop.Block) or "Penghalang: -",
                 ("Total dimasukkan: %d"):format(BoxDrop.Total),
             }, "\n")
             if UI.BoxStatus and text ~= BoxDrop.Shown then
