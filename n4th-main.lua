@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec12"
+Session.Build = "2026-12-09-autobox-rec13"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.2.0 | Tester",
+    Author = "v6.3.0 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -11683,11 +11683,12 @@ do
                         local menu = PlayerGui:FindFirstChild("MenuGui")
                         if menu then
                             for _, d in ipairs(menu:GetDescendants()) do
-                                if #snap >= 120 then break end
-                                if d:IsA("GuiObject") and visibleChain(d) then
+                                if #snap >= 260 then break end
+                                if d:IsA("GuiObject") and not d:FindFirstAncestor("BitmapText") and visibleChain(d) then
                                     local extra = ""
                                     if d:IsA("ImageLabel") or d:IsA("ImageButton") then extra = " img=" .. tostring(d.Image):sub(-24) end
                                     if d:IsA("TextBox") then extra = " text=" .. tostring(d.Text):sub(1, 20) end
+                                    if d.Name == "BitmapText" then extra = " huruf=" .. #d:GetChildren() end
                                     if d:IsA("TextButton") or d:IsA("ImageButton") then extra = extra .. " | " .. fninfo(d, "Activated") end
                                     snap[#snap + 1] = ("%s %s%s"):format(d.ClassName, path(d), extra)
                                 end
