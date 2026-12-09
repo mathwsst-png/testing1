@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix17"
+Session.Build = "2026-12-09-donasi-fix18"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.8-fix17 | Tester",
+    Author = "v6.7.9-fix18 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12076,6 +12076,58 @@ do (function()
                         end
                     end
                     log(("Panel donasi masih terbuka: %s"):format(tostring(AutoPlace.guiVisible(body))))
+
+                    -- LANGKAH 3 (hanya catat, TIDAK klik barang): isi DonationPick + grid Backpack
+                    task.wait(0.5)
+                    local pick = menu and menu:FindFirstChild("DonationPick")
+                    if pick then
+                        log(("[langkah] DonationPick terlihat=%s"):format(tostring(AutoPlace.guiVisible(pick))))
+                        local c3 = 0
+                        for _, o in ipairs(pick:GetDescendants()) do
+                            if c3 >= 25 then log("  ... dipotong 25 baris DonationPick") break end
+                            if (o:IsA("TextButton") or o:IsA("ImageButton") or o:IsA("TextLabel") or o:IsA("TextBox"))
+                                and AutoPlace.guiVisible(o) then
+                                c3 += 1
+                                local t = ""
+                                local okT, tv = pcall(function() return o.Text end)
+                                if okT and tv and tv ~= "" then t = ' "' .. tostring(tv):sub(1, 40) .. '"' end
+                                log(("  DonationPick: %s [%s]%s pos=%d,%d size=%dx%d"):format(short(o), o.ClassName, t,
+                                    o.AbsolutePosition.X, o.AbsolutePosition.Y, o.AbsoluteSize.X, o.AbsoluteSize.Y))
+                            end
+                        end
+                    else
+                        log("DonationPick tidak ada di MenuGui")
+                    end
+                    local inv = PlayerGui:FindFirstChild("InventoryGui")
+                    local grid = inv and inv:FindFirstChild("Holder") and inv.Holder:FindFirstChild("Backpack")
+                    grid = grid and grid:FindFirstChild("Panel") and grid.Panel:FindFirstChild("Grid")
+                    if grid then
+                        local slots = {}
+                        for _, o in ipairs(grid:GetChildren()) do
+                            if o:IsA("ImageButton") and AutoPlace.guiVisible(o) then slots[#slots + 1] = o end
+                        end
+                        table.sort(slots, function(a, b)
+                            if math.abs(a.AbsolutePosition.Y - b.AbsolutePosition.Y) > 5 then
+                                return a.AbsolutePosition.Y < b.AbsolutePosition.Y
+                            end
+                            return a.AbsolutePosition.X < b.AbsolutePosition.X
+                        end)
+                        log(("Grid Backpack: %d slot terlihat (anak ImageButton)"):format(#slots))
+                        for i = 1, math.min(6, #slots) do
+                            local sl = slots[i]
+                            local info = {}
+                            for _, d in ipairs(sl:GetDescendants()) do
+                                if d:IsA("ImageLabel") and d.Image ~= "" and #info < 2 then
+                                    info[#info + 1] = ("img=%s rectOff=%d,%d"):format(
+                                        tostring(d.Image):sub(1, 30), d.ImageRectOffset.X, d.ImageRectOffset.Y)
+                                end
+                            end
+                            log(("  slot #%d: %s pos=%d,%d | %s"):format(i, sl.Name, sl.AbsolutePosition.X,
+                                sl.AbsolutePosition.Y, #info > 0 and table.concat(info, " ; ") or "tanpa ImageLabel berisi gambar"))
+                        end
+                    else
+                        log("Grid Backpack tidak ketemu di InventoryGui.Holder.Backpack.Panel.Grid")
+                    end
                     if n2 == 0 then log("Tidak ada UI baru (non-ImageLabel) setelah tombol") end
                 else
                     log("Tidak ada TextButton terlihat di panel donasi")
