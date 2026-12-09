@@ -11463,6 +11463,142 @@ do (function()
     end)
 end)() end
 
+-- ===== TAB: AUTO DONASI (tahap 1: tes deteksi hotbar, fist -> wrench) =====
+Session.Donate = { Log = {}, Busy = false, Status = "-" }
+do (function()
+    local D = Session.Donate
+    local function log(t)
+        D.Log[#D.Log + 1] = t
+        print("[n4th][Donasi] " .. t)
+    end
+    local function short(o)
+        return (o:GetFullName():gsub("^Players%.[^%.]+%.", ""))
+    end
+
+    -- Cari baris hotbar: deretan tombol persegi yang sejajar, urut dari kiri
+    function D.hotbar()
+        local rows = {}
+        for _, o in ipairs(PlayerGui:GetDescendants()) do
+            if o:IsA("GuiButton") and AutoPlace.guiVisible(o)
+                and not o:FindFirstAncestor("ChatGui") and not o:FindFirstAncestor("Tiles")
+                and not o:FindFirstAncestor("PlayerView") and not o:FindFirstAncestor("MenuGui") then
+                local s, p = o.AbsoluteSize, o.AbsolutePosition
+                if s.X >= 30 and s.X <= 140 and math.abs(s.X - s.Y) <= 6 then
+                    local placed = false
+                    for _, r in ipairs(rows) do
+                        if math.abs(r.y - p.Y) <= 4 and math.abs(r.w - s.X) <= 4 then
+                            r.list[#r.list + 1] = o
+                            placed = true
+                            break
+                        end
+                    end
+                    if not placed then rows[#rows + 1] = { y = p.Y, w = s.X, list = { o } } end
+                end
+            end
+        end
+        local best
+        for _, r in ipairs(rows) do
+            if #r.list >= 3 and (not best or #r.list > #best.list
+                or (#r.list == #best.list and r.y > best.y)) then
+                best = r
+            end
+        end
+        if not best then return nil end
+        table.sort(best.list, function(a, b) return a.AbsolutePosition.X < b.AbsolutePosition.X end)
+        return best.list
+    end
+
+    -- Sidik jari tampilan slot (gambar, teks, visibilitas anak)
+    function D.sig(btn)
+        local t = {}
+        if btn:IsA("ImageButton") then
+            t[#t + 1] = "self:" .. tostring(btn.Image) .. tostring(btn.ImageRectOffset)
+        end
+        for _, o in ipairs(btn:GetDescendants()) do
+            if o:IsA("ImageLabel") or o:IsA("ImageButton") then
+                t[#t + 1] = o.Name .. ":" .. tostring(o.Image) .. tostring(o.ImageRectOffset)
+                    .. tostring(o.ImageRectSize) .. tostring(o.Visible)
+            elseif o:IsA("TextLabel") or o:IsA("TextButton") then
+                t[#t + 1] = o.Name .. ":" .. tostring(o.Text)
+            elseif o:IsA("Frame") then
+                t[#t + 1] = o.Name .. ":" .. tostring(o.Visible)
+            end
+        end
+        return table.concat(t, "|")
+    end
+
+    -- Tekan slot 1 berulang sampai tampilannya berubah (fist -> wrench)
+    function D.testWrench()
+        if D.Busy then return false, "sedang berjalan" end
+        D.Busy = true
+        D.Log = {}
+        local ok, res, why = pcall(function()
+            local bar = D.hotbar()
+            if not bar then
+                log("Hotbar TIDAK ketemu (butuh minimal 3 tombol persegi sejajar)")
+                return false, "hotbar tidak ketemu"
+            end
+            log(("Hotbar ketemu: %d slot"):format(#bar))
+            for i, b in ipairs(bar) do
+                log(("  slot %d: %s | pos=%d,%d size=%dx%d"):format(i, short(b),
+                    b.AbsolutePosition.X, b.AbsolutePosition.Y, b.AbsoluteSize.X, b.AbsoluteSize.Y))
+            end
+            local slot1 = bar[1]
+            local sig0 = D.sig(slot1)
+            log("Sidik jari awal slot 1: " .. #sig0 .. " karakter")
+            for press = 1, 8 do
+                local cur = D.hotbar()
+                slot1 = cur and cur[1] or slot1
+                local clicked, how = AutoPlace.clickGui(slot1)
+                log(("Tekan #%d via %s (ok=%s)"):format(press, tostring(how), tostring(clicked)))
+                task.wait(0.5)
+                local after = D.hotbar()
+                local s1 = after and after[1] or slot1
+                local sig = D.sig(s1)
+                if sig ~= sig0 then
+                    log(("BERUBAH setelah %d kali tekan. Sidik jari baru: %d karakter"):format(press, #sig))
+                    log("Sidik jari lama: " .. sig0:sub(1, 300))
+                    log("Sidik jari baru: " .. sig:sub(1, 300))
+                    return true, press
+                end
+            end
+            log("Tampilan slot 1 TIDAK berubah setelah 8 kali tekan")
+            return false, "tidak berubah"
+        end)
+        D.Busy = false
+        if not ok then
+            log("ERROR: " .. tostring(res))
+            res, why = false, tostring(res)
+        end
+        local text = table.concat(D.Log, "\n")
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if type(clip) == "function" then pcall(clip, text) end
+        D.Status = res and ("Berhasil: slot 1 berubah setelah " .. tostring(why) .. " tekan")
+            or ("Gagal: " .. tostring(why))
+        return res, why
+    end
+
+    local tab = makeTab("Auto Donasi", "gift", "farm")
+    safe(function() UI.DonateStatus = tab:Paragraph({ Title = "Status", Desc = "Tahap 1: tes deteksi hotbar" }) end)
+    local ctl = box(tab, "Tes (tahap 1)", true)
+    safe(function()
+        ctl:Button({
+            Title = "Tes: ganti Fist ke Wrench",
+            Desc = "Menekan slot 1 hotbar berulang sampai berubah. Hasil log disalin ke clipboard.",
+            Callback = function()
+                task.spawn(function()
+                    local ok, info = D.testWrench()
+                    notify("Auto Donasi", D.Status, 5)
+                    if UI.DonateStatus then
+                        pcall(function() UI.DonateStatus:SetDesc(D.Status .. "\nLog disalin ke clipboard & console (F9)") end)
+                    end
+                end)
+            end,
+        })
+    end)
+end)() end
+
+
 -- ===== TAB: CLEAR WORLD =====
 local ClearTab = makeTab("Clear World", "eraser", "farm")
 
