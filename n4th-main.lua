@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-donasi-fix28"
+Session.Build = "2026-12-09-donasi-fix29"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -10294,7 +10294,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.19-fix28 | Tester",
+    Author = "v6.7.20-fix29 | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -12189,6 +12189,111 @@ do (function()
         return true, ("hook send: %s | dengar: %s"):format(table.concat(hooked, ","), table.concat(heard, ","))
     end
 
+    -- Tes 3: donasi LANGSUNG lewat Net.donation (tanpa UI, tanpa mouse). Format pesan dari hasil rekaman:
+    --   buka : { x, y, seq }
+    --   beri : { x, y, n, note = "", seq, give = <id item> }
+    -- Barang hanya dikirim kalau kamu mengisi getgenv().N4TH_DONATE_ID (dan N4TH_DONATE_N, default 1).
+    function D.testGive()
+        if D.Busy then return false, "sedang berjalan" end
+        D.Busy = true
+        D.Log = {}
+        local ok, res, why = pcall(function()
+            if not (NetOk and type(Net) == "table" and type(Net.donation) == "table" and type(Net.donation.send) == "function"
+                and type(Net.donAnswer) == "table" and type(Net.donAnswer.listen) == "function") then
+                return false, "Net.donation / Net.donAnswer tidak tersedia"
+            end
+            if not Refs.World then return false, "world belum terbaca" end
+            local boxes = D.findBoxes()
+            log(("Donation Box ditemukan: %d"):format(#boxes))
+            if #boxes == 0 then return false, "tidak ada Donation Box di world ini" end
+            local s0 = D.player()
+            if not s0 then return false, "karakter tidak terbaca" end
+            local cx, cy = s0.x, s0.y - 0.475
+            for _, b in ipairs(boxes) do b.d = math.sqrt((b.x + 0.5 - cx) ^ 2 + (b.y + 0.5 - cy) ^ 2) end
+            table.sort(boxes, function(a, b) return a.d < b.d end)
+            local box0 = boxes[1]
+            log(("Box terdekat (%d,%d) jarak %.1f"):format(box0.x, box0.y, box0.d))
+            local R = 2.5
+            if Refs.Hud and type(Refs.Hud.punchRange) == "function" then
+                local okR, r = pcall(Refs.Hud.punchRange)
+                if okR and type(r) == "number" and r > 0 then R = r end
+            end
+            if box0.d > R - 0.4 then
+                log(("Di luar jangkauan (%.1f > %.1f), jalan mendekat"):format(box0.d, R))
+                local walked = false
+                for _, dx in ipairs({ -1, 1, -2, 2, -3, 3 }) do
+                    if Auto.walkTo(box0.x + dx, box0.y, 15) then walked = true break end
+                end
+                if not walked then return false, "tidak bisa jalan ke dekat box" end
+                task.wait(0.4)
+            end
+            -- dengar balasan donAnswer (listener tidak bisa dilepas, jadi dipasang sekali saja)
+            D.GiveInbox = D.GiveInbox or {}
+            if not D.GiveListening then
+                D.GiveListening = pcall(Net.donAnswer.listen, function(msg)
+                    if type(msg) == "table" and msg.seq then D.GiveInbox[msg.seq] = msg end
+                end)
+            end
+            if not D.GiveListening then return false, "gagal memasang listener donAnswer" end
+            local function ask(tbl)
+                D.GiveSeq = (D.GiveSeq or 50000) + 1
+                local seq = D.GiveSeq
+                tbl.seq = seq
+                D.GiveInbox[seq] = nil
+                local okS, errS = pcall(Net.donation.send, tbl)
+                if not okS then return nil, "send gagal: " .. tostring(errS) end
+                local t0 = os.clock()
+                while os.clock() - t0 < 4 do
+                    if D.GiveInbox[seq] then return D.GiveInbox[seq] end
+                    task.wait(0.05)
+                end
+                return nil, "tidak ada balasan dalam 4 detik"
+            end
+            log("[langkah] buka box lewat Net (setara klik box)")
+            local r1, e1 = ask({ x = box0.x, y = box0.y })
+            if not r1 then return false, e1 end
+            log("  balasan: " .. ser(r1, 0))
+            local view = r1.view
+            if type(view) == "table" then
+                log(("  isi box: count=%s max=%s mine=%s each=%s owner=%s"):format(tostring(view.count), tostring(view.max),
+                    tostring(view.mine), tostring(view.each), tostring(view.owner)))
+            end
+            local id = getgenv and getgenv().N4TH_DONATE_ID
+            local n = (getgenv and getgenv().N4TH_DONATE_N) or 1
+            if not id then
+                log("N4TH_DONATE_ID belum diisi: hanya tes buka box, tidak ada barang dikirim")
+                return true, "buka box OK"
+            end
+            local have = 0
+            if Refs.Inv and Refs.Inv.slots then
+                for _, sl in ipairs(Refs.Inv.slots) do
+                    if sl.id == id then have = have + (sl.n or 0) end
+                end
+            end
+            log(("[langkah] beri hadiah id=%s n=%s (punya %d)"):format(tostring(id), tostring(n), have))
+            if have < n then return false, ("barang tidak cukup: punya %d, diminta %d"):format(have, n) end
+            local r2, e2 = ask({ x = box0.x, y = box0.y, n = n, note = "", give = id })
+            if not r2 then return false, e2 end
+            log("  balasan: " .. ser(r2, 0))
+            local given = r2.given
+            if type(given) == "table" and given.id == id then
+                log(("BERHASIL: terkirim id=%s n=%s"):format(tostring(given.id), tostring(given.n)))
+                return true, "donasi terkirim"
+            end
+            return false, "balasan tidak memuat 'given' (kemungkinan ditolak server, lihat balasan di atas)"
+        end)
+        D.Busy = false
+        if not ok then
+            log("ERROR: " .. tostring(res))
+            res, why = false, tostring(res)
+        end
+        if not res then log("GAGAL: " .. tostring(why)) end
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if type(clip) == "function" then pcall(clip, table.concat(D.Log, "\n")) end
+        D.Status = res and ("OK: " .. tostring(why)) or ("Gagal: " .. tostring(why))
+        return res, why
+    end
+
     function D.testBox()
         if D.Busy then return false, "sedang berjalan" end
         D.Busy = true
@@ -12608,6 +12713,18 @@ do (function()
             Callback = function()
                 local ok, n = D.netCatalog()
                 notify("Katalog Net", ok and (tostring(n) .. " baris disalin") or ("Gagal: " .. tostring(n)), 5)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Tes 3: Donasi langsung (Net, tanpa UI)",
+            Desc = "Buka box terdekat lewat Net. Barang HANYA dikirim kalau getgenv().N4TH_DONATE_ID diisi (jumlah: N4TH_DONATE_N, default 1).",
+            Callback = function()
+                task.spawn(function()
+                    D.testGive()
+                    notify("Donasi Net", D.Status, 6)
+                end)
             end,
         })
     end)
