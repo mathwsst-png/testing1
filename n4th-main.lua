@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-09-autobox-rec4"
+Session.Build = "2026-12-09-autobox-rec5"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -11469,47 +11469,27 @@ do
         while #Rec.Log > 400 do table.remove(Rec.Log, 3) end
     end
     local function recStart()
-        if Rec.Hooks.fire then return true end
-        if type(hookfunction) ~= "function" then return false, "executor tidak punya hookfunction" end
-        local wrap = newcclosure or function(f) return f end
-        local okE, fireFn = pcall(function() return Instance.new("RemoteEvent").FireServer end)
-        local okF, invFn = pcall(function() return Instance.new("RemoteFunction").InvokeServer end)
-        if not okE or not okF then return false, "tidak bisa mengambil FireServer" end
-        local oldFire, oldInv
-        oldFire = hookfunction(fireFn, wrap(function(self, ...)
-            pcall(record, "Fire", self, ...)
-            return oldFire(self, ...)
-        end))
-        oldInv = hookfunction(invFn, wrap(function(self, ...)
-            pcall(record, "Invoke", self, ...)
-            return oldInv(self, ...)
-        end))
-        Rec.Hooks.fire, Rec.Hooks.inv = { fn = fireFn, old = oldFire }, { fn = invFn, old = oldInv }
-        -- RemoteEvent tanpa-jaminan-urutan
-        pcall(function()
-            local uFn = Instance.new("UnreliableRemoteEvent").FireServer
-            local oldU
-            oldU = hookfunction(uFn, wrap(function(self, ...)
-                pcall(record, "UFire", self, ...)
-                return oldU(self, ...)
-            end))
-            Rec.Hooks.ufire = { fn = uFn, old = oldU }
-        end)
-        -- game yang menyimpan FireServer lebih dulu: tangkap lewat __namecall juga
-        if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-            pcall(function()
-                local oldNc
-                oldNc = hookmetamethod(game, "__namecall", wrap(function(self, ...)
-                    local m = getnamecallmethod()
-                    if Rec.On and (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
-                        pcall(record, "NC-" .. m, self, ...)
-                    end
-                    return oldNc(self, ...)
-                end))
-                Rec.Hooks.nc = { fn = nil, old = oldNc, meta = true }
-            end)
+        if Rec.Hooks.nc then return true end
+        if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+            return false, "executor tidak punya hookmetamethod"
         end
-        -- fungsi client game TIDAK dibungkus lagi (membuat klik Donation Box terblokir)
+        -- Hook paling ringan: hanya FireServer lewat __namecall, tanpa newcclosure, tanpa menyentuh InvokeServer
+        local oldNc
+        local okh, errh = pcall(function()
+            oldNc = hookmetamethod(game, "__namecall", function(self, ...)
+                if Rec.On then
+                    local m = getnamecallmethod()
+                    if m == "FireServer" then
+                        local args = table.pack(...)
+                        local obj = self
+                        task.defer(function() pcall(record, "NC-FireServer", obj, table.unpack(args, 1, args.n)) end)
+                    end
+                end
+                return oldNc(self, ...)
+            end)
+        end)
+        if not okh or not oldNc then return false, "hook gagal: " .. tostring(errh) end
+        Rec.Hooks.nc = { old = oldNc, meta = true }
         Rec.Wrapped = {}
         return true
     end
