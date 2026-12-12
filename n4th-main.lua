@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.28-fix47"
-Session.Build = "2026-12-13-sweepdiag-fix47"
+Session.Version = "v6.7.29-fix48"
+Session.Build = "2026-12-13-remoteforce-fix48"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3113,7 +3113,11 @@ local function takeDrop(d)
         State.CollectFail += 1
         d.refused = os.clock() -- tanda ditolak, sama seperti game
         d.failN = (d.failN or 0) + 1
-        DropFailUntil[d.uid] = os.clock() + math.min(8, d.failN) -- 1, 2, 3.. detik (yang terus ditolak makin jarang)
+        if State.CollectMode == "Remote" then -- mode Remote: paksa, coba lagi cepat (0.2s, 0.4s .. maks 1.5s)
+            DropFailUntil[d.uid] = os.clock() + math.min(1.5, 0.2 * d.failN)
+        else
+            DropFailUntil[d.uid] = os.clock() + math.min(8, d.failN) -- 1, 2, 3.. detik (yang terus ditolak makin jarang)
+        end
         d.flown = nil
         if typeof(d.frame) == "Instance" then pcall(function() d.frame.Visible = not d.culled end) end
         return false
@@ -3134,6 +3138,11 @@ end
 
 local function inTile(t, x, y)
     return x >= t.x - 0.15 and x < t.x + 1.15 and y >= t.y - 0.15 and y < t.y + 1.15
+end
+
+-- Mode Remote: drop sering memantul / bergeser dari tile asalnya, jadi toleransinya lebih lebar
+local function inTileWide(t, x, y)
+    return x >= t.x - 0.9 and x < t.x + 1.9 and y >= t.y - 0.9 and y < t.y + 1.9
 end
 
 -- ---------- Collector cepat ----------
@@ -3170,6 +3179,7 @@ function Drops.remoteTick(list, s)
     local ptx, pty = getPlayerTile()
     local now = os.clock()
     local R = (State.CollectRadius or 3) + 0.2
+    local radiusArea = nearArea or (farmArea and State.AutoCollect) -- Auto Farm: radius collect ikut dipakai
     local world, budget, targets, scheduled = Refs.World, { next = os.clock() + 0.001 }, {}, 0
     if farmArea and ptx then
         for key in pairs(offs) do
@@ -3187,10 +3197,10 @@ function Drops.remoteTick(list, s)
     for i = #list, 1, -1 do
         local d = list[i]
         if canTry(d, now) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
-            local hit = nearArea and math.abs(d.x - cx) <= R and math.abs(d.y - cy) <= R
+            local hit = radiusArea and math.abs(d.x - cx) <= R and math.abs(d.y - cy) <= R
             if not hit and farmArea and ptx then
                 for _, tile in ipairs(targets) do
-                    if inTile(tile, d.x, d.y) then
+                    if inTileWide(tile, d.x, d.y) then
                         hit = true
                         break
                     end
@@ -3199,7 +3209,7 @@ function Drops.remoteTick(list, s)
             if hit then
                 task.spawn(takeDrop, d)
                 scheduled += 1
-                if scheduled >= 8 then break end
+                if scheduled >= 24 then break end
             end
         end
         Session.scanStep(budget, #list - i + 1)
@@ -3278,7 +3288,8 @@ local function waitTileDrops(t, maxSec)
     while os.clock() - t0 < maxSec and alive() do
         local now, busy = os.clock(), false
         for _, d in ipairs(list) do
-            if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and inTile(t, d.x, d.y)
+            if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0
+                and (State.CollectMode == "Remote" and inTileWide(t, d.x, d.y) or inTile(t, d.x, d.y))
                 and (d.taking or canTry(d, now)) then
                 busy = true
                 break
@@ -3286,6 +3297,38 @@ local function waitTileDrops(t, maxSec)
         end
         if not busy then return end
         task.wait()
+    end
+end
+
+-- Mode Remote: paksa ambil semua drop yang masih tersisa di sekitar tile grid.
+-- Abaikan backoff, ambil langsung (berurutan), ulangi sampai habis / waktu habis.
+-- Kalau server tetap menolak (misal terlalu jauh), cadangan terakhir: sentuhan badan.
+local function forceTakeTiles(tiles, px, py, maxSec)
+    local t0 = os.clock()
+    local rounds = 0
+    while os.clock() - t0 < maxSec and alive() and State.Running do
+        local list = Drops.list
+        if not list then return end
+        local pending = {}
+        for _, d in ipairs(list) do
+            if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and not d.taking
+                and (d.armed ~= false or d.id == 112) then
+                for _, t in ipairs(tiles) do
+                    if inTileWide(t, d.x, d.y) then pending[#pending + 1] = d break end
+                end
+            end
+        end
+        if #pending == 0 then return end
+        rounds += 1
+        if rounds > 3 and Drops.touchAll then -- remote ditolak terus: pakai sentuhan
+            pcall(Drops.touchAll, tiles, px, py)
+            return
+        end
+        for _, d in ipairs(pending) do
+            DropFailUntil[d.uid] = nil
+            task.spawn(takeDrop, d)
+        end
+        task.wait(0.12)
     end
 end
 
@@ -3627,7 +3670,8 @@ local function farmLoop(runId)
         if (State.AutoCollect or State.Override) and not State.DropPause then
             Drops.waitSpawn(tiles) -- drop pecahan barusan datang dari server: tunggu muncul dulu
             if State.CollectMode == "Remote" then
-                for _, t in ipairs(tiles) do waitTileDrops(t, 0.4) end -- diambil lewat remote (collectTick)
+                for _, t in ipairs(tiles) do waitTileDrops(t, 0.6) end -- diambil lewat remote (collectTick)
+                forceTakeTiles(tiles, px, py, 1.5) -- paksa: sisa drop diambil langsung, abaikan backoff
             elseif Drops.touchAll then
                 Drops.touchAll(tiles, px, py)
             end
