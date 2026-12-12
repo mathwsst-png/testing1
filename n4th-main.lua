@@ -1875,7 +1875,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
         if Config.Found then Config.LastSnapshot = copy(Config.Data) end
         task.spawn(function()
             while alive() do
-                task.wait(10)
+                task.wait(15)
                 if Config.AutoSave and alive() then Config.save(false) end
             end
         end)
@@ -10030,13 +10030,13 @@ local holderAt, animAt = 0, 0
 table.insert(Connections, RunService.RenderStepped:Connect(function()
     if not alive() or not Misc.CustomName then return end
     local now = os.clock()
-    if now - holderAt > 0.5 then -- cari holder cukup 2x per detik
+    if now - holderAt > 1.5 then -- cari holder jarang saja (hemat CPU)
         holderAt = now
         local tag, panelName = nameHolders()
         NameFx.tag = nameKeep(NameFx.tag, tag, 22, true)
         NameFx.panel = nameKeep(NameFx.panel, panelName, 21, false)
     end
-    if now - animAt < 1 / 30 then return end -- animasi cukup 30 fps
+    if now - animAt < 1 / 12 then return end -- animasi watermark 12 fps (hemat CPU)
     animAt = now
     local t = now - NameFx.t0
     local offset = Vector2.new(((t * 0.45) % 2) - 1, 0)
@@ -10649,6 +10649,7 @@ do
     end)
     safe(function()
         UI.PlantSeedDropdown = ctl:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Seed untuk ditanam",
             Desc = "Hanya seed yang ada di inventori",
             Values = { "(memuat...)" },
@@ -10755,6 +10756,7 @@ do
     end)
     safe(function()
         UI.APBlockDropdown = ctl:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Block yang ditaruh",
             Desc = "Dari inventori. Background (mis. wallpaper) otomatis ditaruh di layer background",
             Values = { "(memuat...)" },
@@ -10958,6 +10960,7 @@ do (function()
 
     safe(function()
         UI.RouteDropTarget = setup:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Seed / Block / BG yang sedang ter-drop",
             Desc = "Hanya menampilkan item yang benar-benar sedang ter-drop di world (hasil harvest/drop), bukan tile yang sedang terpasang. Refresh setelah hasil harvest muncul.",
             Values = itemOptions(false),
@@ -10975,6 +10978,7 @@ do (function()
     end)
     safe(function()
         UI.RouteDropPlatform = setup:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Pijakan / Platform",
             Desc = "Opsional. Dirt, stone, dan block padat lain otomatis dianggap pijakan; pilih di sini untuk menambah platform (mis. Wooden Platform).",
             Values = itemOptions(true),
@@ -11145,6 +11149,7 @@ do (function()
 
     task.spawn(function()
         while alive() do
+            if UI.Window and UI.Window.Closed then task.wait(2) continue end -- menu tertutup: tidak perlu susun teks
             local dropPoint = RouteDrop.DropX >= 0 and ("(" .. RouteDrop.DropX .. "," .. RouteDrop.DropY .. ")") or "belum ditentukan"
             local txt = table.concat({
                 RouteDrop.Status,
@@ -11172,6 +11177,7 @@ do (function()
     safe(function() UI.WorldBreakStatus = controls:Paragraph({ Title = "Status Auto Break", Desc = "Pilih block dari world, lalu nyalakan Auto Break Block." }) end)
     safe(function()
         UI.WorldBreakItems = controls:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Block di world",
             Desc = "Pilih satu jenis block atau wallpaper (BG). Angka x menunjukkan jumlah di world aktif. Wallpaper hanya bisa dipecah kalau block depannya kosong.",
             Values = { "(memuat block world...)" },
@@ -11342,6 +11348,7 @@ do (function()
     safe(function()
         local labels, selected = AutoDrop.focusLabels(true)
         UI.AutoDropFocus = focusBox:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Seed fokus",
             Desc = "Seed yang ada di pohon siap panen. Yang dipilih jadi satu-satunya yang dipanen Farmer, dan seed + block-nya yang di-drop.",
             Values = labels,
@@ -11387,6 +11394,7 @@ do (function()
 
     task.spawn(function()
         while alive() do
+            if UI.Window and UI.Window.Closed then task.wait(2) continue end
             local counts = {}
             for _, t in ipairs(AutoDrop.targets()) do
                 counts[#counts + 1] = ("%s %s %d/200"):format(t.kind, itemName(t.id), invCount(t.id))
@@ -11607,6 +11615,7 @@ do (function()
     safe(function()
         local labels, selected = boxLabels()
         UI.BoxItem = controls:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Item yang dimasukkan",
             Desc = "Seed, block, atau background apa saja yang ada di backpack (angka terakhir = jumlah sekarang).",
             Values = labels,
@@ -11703,6 +11712,7 @@ do (function()
 
     task.spawn(function()
         while alive() do
+            if UI.Window and UI.Window.Closed then task.wait(2) continue end
             local block = {}
             if not Session.Ready then block[#block + 1] = "Session belum siap" end
             if Guard.Mode ~= "idle" then block[#block + 1] = "Guard=" .. tostring(Guard.Mode) end
@@ -12032,6 +12042,7 @@ end)
 
 safe(function()
     UI.ClearBlockDropdown = Box.ClearSet:Dropdown({
+        SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
         Title = "Block pijakan",
         Desc = "Block yang dipakai untuk pijakan",
         Values = { "(memuat...)" },
@@ -12113,6 +12124,7 @@ end)
 
 safe(function()
     UI.SeedDropdown = Box.FarmerSeed:Dropdown({
+        SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
         Title = "Seed untuk ditanam",
         Desc = "Hanya seed yang ada di inventori",
         Values = { "(memuat...)" },
@@ -12228,6 +12240,7 @@ end)
 
 safe(function()
     UI.FarmerBlockDropdown = Box.FarmerBlock:Dropdown({
+        SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
         Title = "Block pijakan",
         Desc = "Block yang dipakai untuk pijakan",
         Values = { "(memuat...)" },
@@ -12339,6 +12352,7 @@ local InvTab = Box.FarmBlock -- digabung ke tab Farm
 
 safe(function()
     UI.InvDropdown = InvTab:Dropdown({
+        SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
         Title = "Pilih Block",
         Desc = "Hanya item yang bisa di-place",
         Values = { "(memuat...)" },
@@ -12830,7 +12844,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
                 local ok, err = pcall(Guard.tick, here)
                 if not ok then warn("[n4th] Penjaga error: " .. tostring(err)) end
                 if UI.tabVisible("Penjaga") then Guard.updateStatus(here) end
-                task.wait(Guard.On and 0.75 or 2)
+                task.wait(Guard.On and 1 or 3)
             end
         end
     end)
@@ -13524,6 +13538,7 @@ do (function()
     safe(function()
         local labels, picked = Bag.labels()
         UI.TrashDropdown = bTrash:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Item yang di-recycle",
             Desc = "Bisa pilih banyak. Tool & lock tidak ditampilkan",
             Values = (#labels > 0) and labels or { "(inventori belum terbaca)" },
@@ -13610,6 +13625,7 @@ do (function()
 
     safe(function()
         UI.BuildBlockDropdown = lCtl:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Block lahan",
             Desc = "Block padat dari inventori",
             Values = { "(memuat...)" },
@@ -13789,6 +13805,7 @@ do (function()
 
     safe(function()
         UI.PabrikSeedDropdown = pCtl:Dropdown({
+            SearchBarEnabled = true, -- kolom pencarian di dalam dropdown
             Title = "Seed pabrik",
             Desc = "Block-nya otomatis (contoh: Dirt Seed -> Dirt)",
             Values = { "(memuat...)" },
@@ -13941,7 +13958,7 @@ do (function()
                 -- masih di world tapi aktivitas dihentikan sendiri: jangan dilanjutkan
                 Rejoin.Last = nil
             end
-            task.wait(1)
+            task.wait(2)
         end
     end)
 
