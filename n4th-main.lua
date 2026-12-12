@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.25-fix44"
-Session.Build = "2026-12-12-respawn-direct-fix44"
+Session.Version = "v6.7.26-fix45"
+Session.Build = "2026-12-13-cleanup-fix45"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -11250,61 +11250,13 @@ do
     end)
     safe(function()
         ctl:Button({
-            Title = "Tes Respawn (lewat menu UI)",
-            Desc = "Buka menu pojok kanan atas lalu tekan Respawn. Pastikan karakter sedang berdiri",
+            Title = "Tes Respawn",
+            Desc = "Respawn langsung lewat handler tombol (tanpa buka menu, tanpa klik); kalau gagal jatuh ke menu UI. Pastikan karakter sedang berdiri",
             Callback = function()
                 task.spawn(function()
                     local ok = AutoPlace.respawn()
-                    notify(ok and "Respawn ditekan" or "Respawn gagal", ok and "Cek apakah karakter respawn" or "Tombol Respawn tidak ketemu, pakai Scan UI", 4)
-                end)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Tes Respawn Langsung (tanpa menu)",
-            Desc = "Menjalankan handler tombol Respawn langsung, tanpa membuka menu dan tanpa klik. Pastikan karakter sedang berdiri",
-            Callback = function()
-                task.spawn(function()
-                    local ok = AutoPlace.respawnDirect()
-                    notify(ok and "Respawn langsung dijalankan" or "Respawn langsung gagal",
+                    notify(ok and "Respawn dijalankan" or "Respawn gagal",
                         ok and "Cek apakah karakter kembali ke spawn" or tostring(AutoPlace.RespawnWhy or "alasan tidak diketahui"), 5)
-                end)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Scan UI Respawn (salin ke clipboard)",
-            Desc = "Membuka menu pojok kanan atas sendiri, mencatat isinya, lalu menutupnya. Jalankan dengan menu tertutup, kirim hasilnya ke saya",
-            Callback = function()
-                task.spawn(function()
-                    AutoPlace.scanUI()
-                    notify("Scan UI selesai", "Hasil disalin ke clipboard dan dicetak di console", 4)
-                end)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Scan Net Respawn (salin ke clipboard)",
-            Desc = "Mencatat paket Net yang dikirim client selama 20 dtk. Setelah ditekan, buka menu game lalu tekan Respawn MANUAL sekali. Hanya mencatat, tidak mengirim apa pun. Kirim hasilnya ke saya",
-            Callback = function()
-                task.spawn(function()
-                    AutoPlace.scanNet(20)
-                    notify("Scan Net selesai", "Hasil disalin ke clipboard dan dicetak di console", 4)
-                end)
-            end,
-        })
-    end)
-    safe(function()
-        ctl:Button({
-            Title = "Scan Handler Respawn (salin ke clipboard)",
-            Desc = "Membuka menu pojok kanan atas, membaca fungsi yang terpasang di tombol Respawn (TIDAK menekannya), lalu menutup menu. Jalankan dengan menu tertutup, kirim hasilnya ke saya",
-            Callback = function()
-                task.spawn(function()
-                    AutoPlace.scanHandler()
-                    notify("Scan Handler selesai", "Hasil disalin ke clipboard dan dicetak di console", 4)
                 end)
             end,
         })
@@ -14420,7 +14372,7 @@ local Rejoin = {
     World = true,       -- masuk lagi kalau terlempar dari world
     Server = true,      -- rejoin kalau disconnect dari server
     DelaySec = 5,
-    ScriptUrl = "https://raw.githubusercontent.com/ZennJxD/n4th/refs/heads/main/n4th",
+    ScriptUrl = "https://raw.githubusercontent.com/mathwsst-png/testing1/refs/heads/main/n4th-main.lua",
     Keep = false,       -- selalu kembali ke world tujuan kalau berada di luar world
     Target = "",        -- world tujuan (kosong = world terakhir)
     LastWorld = "",     -- world terakhir yang dimasuki
@@ -14692,6 +14644,10 @@ do (function()
 end)() end
 
 Config.add("Reconnect", Rejoin, { "On", "World", "Server", "DelaySec", "ScriptUrl", "Keep", "Target" })
+-- config lama menyimpan URL bawaan sebelumnya: pindahkan ke repo sendiri (URL lain yang diisi manual dibiarkan)
+if type(Rejoin.ScriptUrl) ~= "string" or Rejoin.ScriptUrl == "" or Rejoin.ScriptUrl:find("ZennJxD/n4th", 1, true) then
+    Rejoin.ScriptUrl = Session.UpdateUrl
+end
 Config.add("Discord", Hook, { "On", "Url", "Penjaga", "Stop", "Full", "Rejoin", "Pabrik", "ReportMin" })
 
 -- ===== TAB: TITIK DROP (dipakai Pabrik, Farmer, Auto Farm) =====
