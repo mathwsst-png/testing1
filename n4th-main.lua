@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.30-fix49"
-Session.Build = "2026-12-13-refill-fix49"
+Session.Version = "v6.7.31-fix50"
+Session.Build = "2026-12-13-seedbox-fix50"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -697,6 +697,8 @@ local State = {
     Refill = false,               -- stok block menipis -> ambil block dari tile isi-ulang, lalu balik
     RefillAt = 20,                -- mulai isi ulang kalau stok block <= angka ini
     RefillTarget = 0,             -- berhenti ambil kalau stok sudah segini (0 = ambil semua drop di tile)
+    SeedBox = false,              -- seed hasil break mencapai SeedBoxAt -> langsung masuk Donation Box (seperti Auto Box)
+    SeedBoxAt = 200,              -- jumlah seed yang memicu donasi (juga jumlah per donasi)
     RefillTiles = {},             -- daftar tile tempat block tergeletak: { {x=, y=}, ... }
 }
 
@@ -1892,7 +1894,7 @@ Config.add("Farm", State, {
     "CalibX", "CalibY", "AntiAfk", "MutePunch", "Visual", "LiteMode", "AutoCollect", "MultiTarget",
     "CollectAround", "CollectRadius", "CollectMode", "FastPunch", "FastPunchHits", "FastPunchMs",
     "WorldBreakId", "WorldBreakCollect", "MinPlayersOn", "MinPlayers",
-    "Refill", "RefillAt", "RefillTarget", "RefillTiles",
+    "Refill", "RefillAt", "RefillTarget", "RefillTiles", "SeedBox", "SeedBoxAt",
 })
 Config.add("AutoPlace", AutoPlace, { "BlockId", "PlaceMs", "P1X", "P1Y", "P2X", "P2Y", "Loop", "RespawnOnEmpty", "Chain" })
 Config.add("RouteDrop", RouteDrop, { "TargetId", "PlatformId", "DropX", "DropY", "DropFace", "Direction" })
@@ -9200,7 +9202,7 @@ task.spawn(function()
     while alive() do
         task.wait(2)
         local seed = State.SelectedId and seedOfBlock(State.SelectedId)
-        if State.Running and not State.Override and Pabrik.pointSet() and not State.DropPause and seed
+        if State.Running and not State.Override and not State.SeedBox and Pabrik.pointSet() and not State.DropPause and seed
             and not AutoDrop.Busy and not (AutoDrop.On and AutoDrop.owns and AutoDrop.owns(seed))
             and os.clock() >= (State.DropOffUntil or 0) then
             local n = invCount(seed)
@@ -9303,6 +9305,63 @@ task.spawn(function()
                     State.DropPause = false
                     State.RefillOffUntil = os.clock() + 20
                     warn("[n4th] Isi ulang block: " .. tostring(err))
+                end
+            end
+        end
+    end
+end)
+
+-- Auto Farm: seed hasil break mencapai batas (200) -> jeda sebentar, kirim ke Donation Box terdekat
+-- lewat Net.donation (mesin yang sama dengan tab Auto Box), lalu balik ke posisi farm dan lanjut.
+function State.seedBoxOnce(seed)
+    local D = Session.Donate
+    local BD = Session.BoxDrop
+    if not (D and D.autoGive) or D.Busy or (BD and BD.Busy) then return end
+    local s = playerState()
+    if not s or s.dead then return end
+    local hx, hy = startNode(s)
+    local runId = State.RunId
+    local function live() return State.Running and alive() and State.RunId == runId end
+    State.DropPause = true
+    if BD then BD.Busy = true end -- tahan Auto Box supaya tidak donasi bersamaan
+    task.wait(0.8) -- tunggu pukulan terakhir selesai
+    local at = math.max(1, math.min(200, math.floor(State.SeedBoxAt or 200)))
+    local res, why, exhausted, donated
+    local ok, err = pcall(function()
+        State.LastAction = "Donasi " .. itemName(seed) .. " ke Donation Box"
+        res, why, exhausted, donated = D.autoGive({ loop = true, ids = { seed }, at = at, per = at, keep = 0, maxGifts = 1 })
+    end)
+    if BD then BD.Busy = false end
+    State.Dropped += donated or 0
+    if not ok then why = tostring(err) end
+    if not res or not ok then
+        State.SeedBoxOffUntil = os.clock() + (exhausted and 60 or 20) -- box penuh / gagal: jangan dicoba terus
+        State.LastAction = "Donasi seed gagal: " .. tostring(why)
+    end
+    if live() then
+        if not walkTo(hx, hy, 60, live) then
+            State.DropPause = false
+            stopFarm("Gagal balik ke posisi farm setelah donasi, Auto Farm dihentikan")
+            return
+        end
+        if res and ok then State.LastAction = ("Donasi seed selesai (%d), lanjut Auto Farm"):format(donated or 0) end
+    end
+    State.DropPause = false
+end
+
+task.spawn(function()
+    while alive() do
+        task.wait(1)
+        if State.SeedBox and State.Running and not State.Override and not State.DropPause and not AutoDrop.Busy
+            and Guard.Mode == "idle" and not Pabrik.Traveling and os.clock() >= (State.SeedBoxOffUntil or 0) then
+            local seed = State.SelectedId and seedOfBlock(State.SelectedId)
+            if seed and invCount(seed) >= (State.SeedBoxAt or 200) then
+                local ok, err = pcall(State.seedBoxOnce, seed)
+                if not ok then
+                    State.DropPause = false
+                    if Session.BoxDrop then Session.BoxDrop.Busy = false end
+                    State.SeedBoxOffUntil = os.clock() + 20
+                    warn("[n4th] Seed ke Donation Box: " .. tostring(err))
                 end
             end
         end
@@ -11260,6 +11319,20 @@ addNumber(Box.FarmCtl, {
 })
 
 
+safe(function()
+    Box.FarmCtl:Toggle({
+        Title = "Seed 200 langsung ke Donation Box",
+        Desc = "Seed hasil break mencapai batas: farm jeda, seed dikirim ke Donation Box terdekat (sama seperti Auto Box), lalu balik ke posisi farm. Dipakai sebagai pengganti drop seed ke titik drop.",
+        Value = State.SeedBox,
+        Callback = function(on) State.SeedBox = on end,
+    })
+end)
+addNumber(Box.FarmCtl, {
+    Title = "Donasi seed kalau jumlah >=",
+    Desc = "200 = tunggu penuh 1 stack. Jumlah yang dikirim sama dengan angka ini",
+    Min = 1, Max = 200, Step = 1, Default = State.SeedBoxAt,
+    Callback = function(v) State.SeedBoxAt = math.floor(v) end,
+})
 safe(function()
     Box.FarmCtl:Toggle({
         Title = "Isi ulang block otomatis",
