@@ -5911,6 +5911,30 @@ function Auto.watchMinPlayers(token)
     end)
 end
 
+-- Pemantau jumlah pemain untuk Auto Farm (Grid / START). Sama aturannya dengan Auto Break Block:
+-- berhenti kalau pemain di world di bawah minimal selama 3 detik. Tidak berlaku untuk Pabrik / Bangun Lahan (State.Override).
+task.spawn(function()
+    local lowSince
+    while alive() do
+        task.wait(1)
+        if not (State.MinPlayersOn and State.Running and not State.Override) then
+            lowSince = nil
+        else
+            local n = Auto.countPlayers()
+            local need = math.max(math.floor(tonumber(State.MinPlayers) or 2), 1)
+            if n == nil or n >= need then
+                lowSince = nil
+            else
+                lowSince = lowSince or os.clock()
+                if os.clock() - lowSince >= 3 then
+                    lowSince = nil
+                    stopFarm(("Pemain di world %d, kurang dari minimal %d. Auto Farm dihentikan."):format(n, need))
+                end
+            end
+        end
+    end
+end)
+
 local function checkAutoStart()
     if not Refs.World then return "Data world belum ketemu. Tekan 'Hubungkan ke game'" end
     if not Refs.Punch then return "Fungsi pukul game belum ketemu. Tekan 'Hubungkan ke game'" end
