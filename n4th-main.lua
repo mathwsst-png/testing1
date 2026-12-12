@@ -7405,6 +7405,162 @@ function AutoPlace.scanUI()
     return text
 end
 
+-- ===== Scan Net respawn: cari paket/remote yang dipakai tombol Respawn =====
+-- Game v1159+ memakai paket Net (ByteNet), bukan RemoteEvent bernama. Scan ini:
+--   1) STATIS : daftar semua paket Net (nama + punya send/listen), isi Net.CALLS dan Net.EVENTS,
+--               lalu menandai nama yang mirip respawn / spawn / die / reset / kill.
+--   2) DINAMIS: selama `detik` detik, mencatat semua paket yang DIKIRIM client ke server
+--               (Net.<paket>.send dan Net.call). Tekan Respawn MANUAL lewat menu di jendela ini.
+-- Scan hanya MENCATAT: isi paket diteruskan apa adanya ke fungsi asli, tidak ada yang dikirim sendiri.
+function AutoPlace.scanNet(seconds)
+    seconds = tonumber(seconds) or 20
+    local out = {}
+    local function add(s) out[#out + 1] = s end
+    local function ser(v, depth)
+        depth = depth or 0
+        local t = type(v)
+        if t == "string" then return ("%q"):format(#v > 40 and (v:sub(1, 40) .. "...") or v) end
+        if t ~= "table" then return tostring(v) end
+        if depth >= 2 then return "{...}" end
+        local parts, n = {}, 0
+        for k, x in pairs(v) do
+            n = n + 1
+            if n > 8 then parts[#parts + 1] = "..." break end
+            parts[#parts + 1] = tostring(k) .. "=" .. ser(x, depth + 1)
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    end
+    local function argsText(...)
+        local n = select("#", ...)
+        local parts = {}
+        for i = 1, math.min(n, 5) do parts[#parts + 1] = ser((select(i, ...))) end
+        return table.concat(parts, " | ")
+    end
+    local function sortedKeys(t)
+        local keys = {}
+        for k in pairs(t) do keys[#keys + 1] = tostring(k) end
+        table.sort(keys)
+        return keys
+    end
+    local function suspect(name)
+        local l = tostring(name):lower()
+        for _, w in ipairs({ "respawn", "spawn", "die", "dead", "death", "kill", "reset", "revive", "suicide", "home", "checkpoint" }) do
+            if l:find(w, 1, true) then return true end
+        end
+        return false
+    end
+
+    if not (NetOk and type(Net) == "table") then
+        add("Net: modul Net TIDAK ketemu / gagal dimuat. Tidak ada yang bisa discan.")
+        local text = table.concat(out, "\n")
+        print(text)
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if type(clip) == "function" then pcall(clip, text) end
+        return text
+    end
+
+    -- 1) STATIS
+    local packets, others = {}, {}
+    for k, v in pairs(Net) do
+        if type(v) == "table" and (type(rawget(v, "send")) == "function" or type(rawget(v, "listen")) == "function") then
+            packets[#packets + 1] = tostring(k)
+        else
+            others[#others + 1] = tostring(k) .. ":" .. type(v)
+        end
+    end
+    table.sort(packets); table.sort(others)
+    add(("== STATIS == paket Net: %d"):format(#packets))
+    for _, name in ipairs(packets) do
+        local p = Net[name]
+        add(("  paket %-20s send=%s listen=%s%s"):format(name, tostring(type(rawget(p, "send")) == "function"),
+            tostring(type(rawget(p, "listen")) == "function"), suspect(name) and "   <== KANDIDAT" or ""))
+    end
+    add("Isi Net lain: " .. table.concat(others, ", "))
+    for _, tn in ipairs({ "CALLS", "EVENTS" }) do
+        local t = rawget(Net, tn)
+        if type(t) == "table" then
+            add(("Net.%s (%d):"):format(tn, #sortedKeys(t)))
+            for _, key in ipairs(sortedKeys(t)) do
+                add(("  %s = %s%s"):format(key, ser(t[key] ~= nil and t[key] or rawget(t, tonumber(key) or key), 1),
+                    suspect(key) and "   <== KANDIDAT" or ""))
+            end
+        end
+    end
+
+    -- 2) DINAMIS: catat paket yang dikirim client
+    local active = true
+    local log, counts, first = {}, {}, {}
+    local t0 = os.clock()
+    local restore = {}
+    local function record(name, ...)
+        if not active then return end
+        counts[name] = (counts[name] or 0) + 1
+        local entry = ("[%5.1f dtk] %s  %s"):format(os.clock() - t0, name, argsText(...))
+        if counts[name] == 1 then first[#first + 1] = entry end
+        if #log < 80 then log[#log + 1] = entry end
+    end
+    local hooked, failed = 0, 0
+    local function hookSend(owner, key, label)
+        local fn = rawget(owner, key)
+        if type(fn) ~= "function" then return end
+        local orig
+        if type(hookfunction) == "function" then
+            local ok, res = pcall(hookfunction, fn, function(...)
+                record(label, ...)
+                return orig(...)
+            end)
+            if ok and type(res) == "function" then
+                orig = res
+                restore[#restore + 1] = function() pcall(hookfunction, fn, orig) end
+                hooked = hooked + 1
+                return
+            end
+        end
+        -- cadangan: tukar field (hanya terbaca kalau game memanggil lewat Net.x.send saat itu juga)
+        orig = fn
+        local ok = pcall(function()
+            owner[key] = function(...)
+                record(label, ...)
+                return orig(...)
+            end
+        end)
+        if ok then
+            restore[#restore + 1] = function() pcall(function() owner[key] = orig end) end
+            hooked = hooked + 1
+        else
+            failed = failed + 1
+        end
+    end
+    for _, name in ipairs(packets) do
+        local p = Net[name]
+        if type(rawget(p, "send")) == "function" then hookSend(p, "send", name .. ".send") end
+    end
+    if type(rawget(Net, "call")) == "function" then hookSend(Net, "call", "Net.call") end
+    add("")
+    add(("== DINAMIS == hook terpasang: %d, gagal: %d, durasi: %d dtk"):format(hooked, failed, seconds))
+    notify("Scan Net", ("Sekarang tekan Respawn MANUAL lewat menu. Mencatat %d detik..."):format(seconds), math.min(seconds, 8))
+    while os.clock() - t0 < seconds and alive() do task.wait(0.1) end
+    active = false
+    for _, r in ipairs(restore) do r() end
+
+    add("Ringkasan paket terkirim (jumlah):")
+    local names = sortedKeys(counts)
+    if #names == 0 then add("  (tidak ada paket terkirim, atau hook tidak menangkap)") end
+    for _, name in ipairs(names) do
+        add(("  %-24s x%d%s"):format(name, counts[name], suspect(name) and "   <== KANDIDAT" or ""))
+    end
+    add("Kemunculan pertama tiap paket (cocokkan dengan waktu kamu menekan Respawn):")
+    for _, e in ipairs(first) do add("  " .. e) end
+    add("Log berurutan (maks 80):")
+    for _, e in ipairs(log) do add("  " .. e) end
+
+    local text = table.concat(out, "\n")
+    print(text)
+    local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+    if type(clip) == "function" then pcall(clip, text) end
+    return text
+end
+
 local function placeLoop()
     local P = AutoPlace
     local lastUi, retry = 0, 0
@@ -10812,6 +10968,18 @@ do
                 task.spawn(function()
                     AutoPlace.scanUI()
                     notify("Scan UI selesai", "Hasil disalin ke clipboard dan dicetak di console", 4)
+                end)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Scan Net Respawn (salin ke clipboard)",
+            Desc = "Mencatat paket Net yang dikirim client selama 20 dtk. Setelah ditekan, buka menu game lalu tekan Respawn MANUAL sekali. Hanya mencatat, tidak mengirim apa pun. Kirim hasilnya ke saya",
+            Callback = function()
+                task.spawn(function()
+                    AutoPlace.scanNet(20)
+                    notify("Scan Net selesai", "Hasil disalin ke clipboard dan dicetak di console", 4)
                 end)
             end,
         })
