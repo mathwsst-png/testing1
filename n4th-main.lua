@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.24-fix43"
-Session.Build = "2026-12-12-refresh-fix43"
+Session.Version = "v6.7.25-fix44"
+Session.Build = "2026-12-12-respawn-direct-fix44"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -7307,7 +7307,112 @@ function AutoPlace.respawnUI()
     return ok
 end
 
+-- ===== Respawn LANGSUNG (tanpa buka / tutup menu) =====
+-- Scan Handler membuktikan: tombol Respawn tetap ada di PlayerGui walau menu tertutup, dan handler
+-- Activated-nya memanggil fungsi game yang berisi konstanta "respawn". Jadi tombolnya dicari dari ISI
+-- handler (bukan urutan / posisi), lalu koneksinya dijalankan langsung. Tidak ada klik mouse sama sekali
+-- (tombol tersembunyi tidak pernah diklik lewat koordinat). Kalau gagal / ambigu, jatuh ke jalur menu lama.
+function AutoPlace.fnHasConst(fn, name, depth)
+    local getConsts = (debug and debug.getconstants) or getconstants
+    local getUps = (debug and debug.getupvalues) or getupvalues
+    if type(fn) ~= "function" or type(getConsts) ~= "function" then return false end
+    local ok, list = pcall(getConsts, fn)
+    if ok and type(list) == "table" then
+        for _, c in pairs(list) do
+            if c == name then return true end
+        end
+    end
+    if depth < 2 and type(getUps) == "function" then
+        local okU, ups = pcall(getUps, fn)
+        if okU and type(ups) == "table" then
+            for _, v in pairs(ups) do
+                if type(v) == "function" and AutoPlace.fnHasConst(v, name, depth + 1) then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- cari tombol Respawn lewat isi handler. Hasil: tombol, atau nil + alasan
+function AutoPlace.findRespawnButton()
+    local cached = AutoPlace.RespawnBtn
+    if cached and cached.Parent and cached:IsDescendantOf(PlayerGui) then return cached end
+    AutoPlace.RespawnBtn = nil
+    if type(getconnections) ~= "function" then return nil, "getconnections tidak tersedia" end
+    local root = PlayerGui:FindFirstChild("MenuGui")
+    if not root then return nil, "MenuGui tidak ketemu" end
+    local found = {}
+    for _, o in ipairs(root:GetDescendants()) do
+        if o:IsA("GuiButton") then
+            local okS, sig = pcall(function() return o.Activated end)
+            local okC, conns = false, nil
+            if okS and sig then okC, conns = pcall(getconnections, sig) end
+            if okC and type(conns) == "table" then
+                for _, c in ipairs(conns) do
+                    local okF, fn = pcall(Session.connectionFunction, c)
+                    if okF and type(fn) == "function" and AutoPlace.fnHasConst(fn, "respawn", 0) then
+                        found[#found + 1] = o
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if #found == 0 then return nil, "tombol Respawn tidak ketemu lewat isi handler" end
+    if #found > 1 then return nil, ("%d tombol cocok 'respawn' (ambigu), dibatalkan"):format(#found) end
+    AutoPlace.RespawnBtn = found[1]
+    return found[1]
+end
+
+-- jalankan handler tombol Respawn langsung. true kalau koneksinya dijalankan
+function AutoPlace.respawnDirect()
+    local btn, why = AutoPlace.findRespawnButton()
+    if not btn then
+        AutoPlace.RespawnWhy = why
+        return false
+    end
+    local wasOpen = #AutoPlace.visibleMenuButtons() > 0
+    local fired = false
+    for _, sigName in ipairs({ "Activated", "MouseButton1Click" }) do
+        local okS, sig = pcall(function() return btn[sigName] end)
+        if okS and sig then
+            local okC, conns = pcall(getconnections, sig)
+            if okC and type(conns) == "table" then
+                for _, c in ipairs(conns) do
+                    if pcall(function() c:Fire() end) then fired = true end
+                end
+            end
+        end
+        if fired then break end
+    end
+    if not fired then
+        AutoPlace.RespawnWhy = "koneksi tombol Respawn tidak bisa dijalankan"
+        return false
+    end
+    -- kalau handler ternyata membuka menu (tadi tertutup): tutup SEKALI lewat tombol menu, hanya kalau menu diam
+    if not wasOpen then
+        task.wait(0.4)
+        if #AutoPlace.visibleMenuButtons() > 0 then
+            local t0 = os.clock()
+            while os.clock() - t0 < 2.5 do
+                local open, w = AutoPlace.settledMenu()
+                if w == "tertutup" then break end
+                if open then
+                    local mb = AutoPlace.menuCandidates()[1]
+                    if mb then AutoPlace.clickGui(mb) end
+                    break
+                end
+                task.wait(0.2)
+            end
+        end
+    end
+    return true
+end
+
 function AutoPlace.respawn()
+    -- 1) langsung lewat handler tombol (tanpa buka / tutup menu, tanpa klik)
+    if AutoPlace.respawnDirect() then return true end
+    -- 2) jalur menu UI lama (cadangan)
     if AutoPlace.respawnUI() then return true end
     -- cadangan: matikan karakter Roblox biasa (kalau game memakainya)
     local ch = LocalPlayer.Character
@@ -11151,6 +11256,19 @@ do
                 task.spawn(function()
                     local ok = AutoPlace.respawn()
                     notify(ok and "Respawn ditekan" or "Respawn gagal", ok and "Cek apakah karakter respawn" or "Tombol Respawn tidak ketemu, pakai Scan UI", 4)
+                end)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Tes Respawn Langsung (tanpa menu)",
+            Desc = "Menjalankan handler tombol Respawn langsung, tanpa membuka menu dan tanpa klik. Pastikan karakter sedang berdiri",
+            Callback = function()
+                task.spawn(function()
+                    local ok = AutoPlace.respawnDirect()
+                    notify(ok and "Respawn langsung dijalankan" or "Respawn langsung gagal",
+                        ok and "Cek apakah karakter kembali ke spawn" or tostring(AutoPlace.RespawnWhy or "alasan tidak diketahui"), 5)
                 end)
             end,
         })
