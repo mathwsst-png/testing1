@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.26-fix45"
-Session.Build = "2026-12-13-cleanup-fix45"
+Session.Version = "v6.7.27-fix46"
+Session.Build = "2026-12-13-dropmark-fix46"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -8806,6 +8806,48 @@ local function routeDropAlign(dx, dy, live)
     return ok
 end
 
+-- Baca & verifikasi titik drop yang akan ditandai (dipanggil tombol "Tandai Drop Point").
+-- Hasil: x, y, face, peringatan   ATAU   nil, alasan (tidak ada yang disimpan).
+-- Yang dijamin: karakter diam di tanah, tile = tile tempat badan berdiri (bukan tile tetangga),
+-- tile itu punya pijakan, dan posisi + arah hadap sudah diselaraskan dengan fungsi yang SAMA
+-- dengan yang dipakai saat drop, jadi yang disimpan = yang nanti dipakai.
+function Session.routeDropReadMark()
+    if RouteDrop.Running then return nil, "Hentikan Auto Route Drop dulu sebelum menandai Drop Point" end
+    local live = function() return alive() end
+    local st, stable, t0 = nil, 0, os.clock()
+    while os.clock() - t0 < 3 do
+        st = playerState()
+        if not st then return nil, "Karakter belum terbaca (masuk world dulu)" end
+        if st.grounded and abs(st.vx or 0) < 0.05 and abs(st.vy or 0) < 0.05 then
+            stable += 1
+            if stable >= 3 then break end
+        else
+            stable = 0
+        end
+        task.wait(0.1)
+    end
+    if stable < 3 then return nil, "Berdiri diam di tanah dulu (jangan lompat / jalan), lalu klik lagi" end
+    local face = (st.facing or 1) < 0 and -1 or 1
+    -- tile tempat berdiri = tile tengah badan (startNode bisa memilih tile tetangga yang punya pijakan)
+    local x, y = floor(st.x), floor(st.y - 0.475)
+    if not realSupport(x, y) then
+        return nil, ("Tile (%d,%d) tidak punya pijakan di bawahnya. Berdiri di tengah block yang ada pijakannya"):format(x, y)
+    end
+    if solidAt(x, y) or solidAt(x, y - 1) then return nil, "Tile berdiri tertutup block" end
+    local oldX, oldY, oldFace = RouteDrop.DropX, RouteDrop.DropY, RouteDrop.DropFace
+    RouteDrop.DropFace = face
+    local ok = routeDropAlign(x, y, live)
+    local st2 = playerState()
+    local face2 = st2 and ((st2.facing or 1) < 0 and -1 or 1) or 0
+    if not ok or not st2 or floor(st2.x) ~= x or face2 ~= face then
+        RouteDrop.DropX, RouteDrop.DropY, RouteDrop.DropFace = oldX, oldY, oldFace
+        return nil, "Gagal menyelaraskan posisi / arah di tile ini (tengah tile atau arah hadap tidak tercapai). Coba tile lain"
+    end
+    local warn = nil
+    if solidAt(x + face, y) then warn = ("tile depan (%d,%d) tertutup block"):format(x + face, y) end
+    return x, y, face, warn
+end
+
 local function routeDropDoDrop(resumeX, resumeY)
     if invCount(RouteDrop.TargetId) < 200 then return true end
     local live = routeDropLive
@@ -8852,8 +8894,28 @@ local function routeDropDoDrop(resumeX, resumeY)
         return false
     end
     if not live() then return false end
-    routeDropAlign(dx, dy, live)
+    local aligned = false
+    for attempt = 1, 3 do
+        aligned = routeDropAlign(dx, dy, live)
+        if aligned or not live() then break end
+        routeDropLog(("Posisi / arah drop belum pas (percobaan %d/3), ulangi..."):format(attempt), true)
+        task.wait(0.2)
+    end
     if not live() then return false end
+    if not aligned then
+        -- jangan drop di tile / arah yang salah
+        RouteDrop.AlignFails = (RouteDrop.AlignFails or 0) + 1
+        RouteDrop.Status = "Posisi / arah drop tidak pas, drop dibatalkan"
+        routeDropLog(("ERROR: gagal menyelaraskan ke Drop Point (%d,%d) hadap %s; drop dibatalkan (gagal beruntun: %d)."):format(
+            dx, dy, tostring(RouteDrop.DropFace), RouteDrop.AlignFails), true)
+        if RouteDrop.AlignFails >= 3 then
+            RouteDrop.Running = false
+            RouteDrop.Status = "Berhenti: posisi drop gagal 3x beruntun. Tandai ulang Drop Point"
+            releaseInput()
+        end
+        return false
+    end
+    RouteDrop.AlignFails = 0
     local st = playerState()
     if not st then RouteDrop.Status = "Posisi karakter tidak terbaca" return false end
     local facing = (st.facing or 1) < 0 and -1 or 1
@@ -11464,21 +11526,25 @@ do (function()
     safe(function()
         setup:Button({
             Title = "Tandai Drop Point di posisi sekarang",
-            Desc = "Berdiri di lokasi tujuan dan hadap ke arah drop yang diinginkan (kiri/kanan), lalu klik. Posisi dan arah hadap disimpan, dan dipakai sama persis tiap drop.",
+            Desc = "Berdiri diam di tanah, hadap ke arah drop yang diinginkan (kiri/kanan), lalu klik. Posisi dan arah diselaraskan dulu (tengah tile + hadap), diverifikasi, baru disimpan. Dipakai sama persis tiap drop.",
             Callback = function()
-                local x, y = Auto.here()
-                if not x then
-                    routeDropLog("ERROR: klik tandai Drop Point gagal; Auto.here() tidak memberi koordinat.", true)
-                    notify("Auto Route Drop", "Kamu belum masuk world", 3)
-                    return
-                end
-                RouteDrop.DropX, RouteDrop.DropY = x, y
-                local hs = Session.playerState and Session.playerState() or nil
-                RouteDrop.DropFace = (hs and (hs.facing or 1) < 0) and -1 or 1
-                RouteDrop.World = Refs.World
-                if Session.Ready then Config.save(true) end
-                routeDropLog(("Drop Point tersimpan di (%d,%d), hadap=%s, world=%s"):format(x, y, RouteDrop.DropFace < 0 and "kiri" or "kanan", tostring(Guard.worldName())), true)
-                notify("Auto Route Drop", ("Drop Point tersimpan: (%d,%d), hadap %s"):format(x, y, RouteDrop.DropFace < 0 and "kiri" or "kanan"), 4)
+                task.spawn(function()
+                    local x, y, face, warn = Session.routeDropReadMark()
+                    if not x then
+                        routeDropLog("ERROR: tandai Drop Point dibatalkan: " .. tostring(y), true)
+                        notify("Auto Route Drop", tostring(y), 6)
+                        return
+                    end
+                    RouteDrop.DropX, RouteDrop.DropY, RouteDrop.DropFace = x, y, face
+                    RouteDrop.World = Refs.World
+                    RouteDrop.AlignFails = 0
+                    if Session.Ready then Config.save(true) end
+                    local side = face < 0 and "kiri" or "kanan"
+                    routeDropLog(("Drop Point tersimpan: berdiri (%d,%d), hadap %s, item jatuh di tile (%d,%d), world=%s%s"):format(
+                        x, y, side, x + face, y, tostring(Guard.worldName()), warn and (" | PERINGATAN: " .. warn) or ""), true)
+                    notify("Auto Route Drop", ("Tersimpan: berdiri (%d,%d), hadap %s -> item jatuh di tile (%d,%d)%s"):format(
+                        x, y, side, x + face, y, warn and ("\nPERINGATAN: " .. warn) or ""), warn and 8 or 5)
+                end)
             end,
         })
     end)
