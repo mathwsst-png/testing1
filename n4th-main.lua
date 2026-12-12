@@ -3660,6 +3660,11 @@ local function farmLoop(runId)
             task.wait(0.2)
             continue
         end
+        -- isi ulang block: dicek langsung di loop farm (tidak bergantung thread terpisah)
+        if State.refillDue and State.refillDue() then
+            State.refillRun()
+            continue
+        end
         local doPlace = farmMode() ~= "Break saja"
         local doBreak = farmMode() ~= "Place saja"
 
@@ -9270,7 +9275,7 @@ end)
 
 -- Auto Farm: stok block tinggal sedikit -> jeda place/break, jalan ke tile isi-ulang terdekat
 -- (block tergeletak sebagai drop), pungut, lalu balik ke posisi farm dan lanjut.
-function State.refillOnce()
+function State.refillCore()
     local sel = farmBlock()
     local tiles = State.RefillTiles
     if not sel or type(tiles) ~= "table" or #tiles == 0 then return end
@@ -9297,7 +9302,13 @@ function State.refillOnce()
     for _, t in ipairs(order) do
         if not live() or enough() then break end
         State.LastAction = ("Isi ulang %s: jalan ke tile (%d,%d)"):format(itemName(sel), t.x, t.y)
-        if walkTo(t.x, t.y, 40, live) then
+        local walked = walkTo(t.x, t.y, 40, live)
+        if not walked and live() then
+            State.LastAction = OrigIsDown and ("Isi ulang GAGAL: tidak ada jalan ke tile (%d,%d)"):format(t.x, t.y)
+                or "Isi ulang GAGAL: hook isDown belum aktif (karakter tidak bisa diarahkan jalan)"
+            task.wait(1.5)
+        end
+        if walked then
             task.wait(0.15)
             Move.fetchDrops(live, 4, function(d) return d.id == sel end, 10)
             if State.CollectMode == "Remote" then -- tambahan: ambil sisa lewat remote
@@ -9328,21 +9339,42 @@ function State.refillOnce()
     State.DropPause = false
 end
 
+function State.refillDue()
+    if not State.Refill or State.Override or State.RefillBusy or State.DropPause then return false end
+    if not State.Running or os.clock() < (State.RefillOffUntil or 0) then return false end
+    local sel = farmBlock()
+    if not sel or farmMode() == "Break saja" then return false end
+    if invCount(sel) > (State.RefillAt or 20) then return false end
+    if type(State.RefillTiles) ~= "table" or #State.RefillTiles == 0 then
+        if os.clock() - (State.RefillWarnAt or 0) > 3 then
+            State.RefillWarnAt = os.clock()
+            State.LastAction = "Isi ulang: BELUM ada tile isi-ulang tersimpan (tekan tombol Simpan posisi ini)"
+        end
+        return false
+    end
+    if AutoDrop.Busy then return false end
+    return true
+end
+
+function State.refillRun()
+    if State.RefillBusy then return end
+    State.RefillBusy = true
+    local ok, err = pcall(State.refillCore)
+    State.RefillBusy = false
+    if not ok then
+        State.DropPause = false
+        State.RefillOffUntil = os.clock() + 20
+        State.LastAction = "Isi ulang error: " .. tostring(err)
+        warn("[n4th] Isi ulang block: " .. tostring(err))
+    end
+end
+State.refillOnce = State.refillRun
+
+-- cadangan (kalau loop farm sedang menunggu hal lain)
 task.spawn(function()
     while alive() do
         task.wait(0.5)
-        if State.Refill and State.Running and not State.Override and not State.DropPause
-            and not AutoDrop.Busy and #State.RefillTiles > 0 and os.clock() >= (State.RefillOffUntil or 0) then
-            local sel = farmBlock()
-            if sel and farmMode() ~= "Break saja" and invCount(sel) <= (State.RefillAt or 20) then
-                local ok, err = pcall(State.refillOnce)
-                if not ok then
-                    State.DropPause = false
-                    State.RefillOffUntil = os.clock() + 20
-                    warn("[n4th] Isi ulang block: " .. tostring(err))
-                end
-            end
-        end
+        if State.refillDue() then State.refillRun() end
     end
 end)
 
