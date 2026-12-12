@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.32-fix51"
-Session.Build = "2026-12-13-fallcollect-fix51"
+Session.Version = "v6.7.33-fix52"
+Session.Build = "2026-12-13-refillstatus-fix52"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3398,6 +3398,7 @@ local function updateStatus()
         .. "\nPlace/Break/Collect : " .. State.Placed .. " / " .. State.Broken .. " / " .. State.Collected
         .. (State.CollectFail > 0 and (" (ditolak " .. State.CollectFail .. ")") or "")
         .. (State.Dropped > 0 and ("\nDrop seed: di-drop " .. State.Dropped) or "")
+        .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "")
         .. "\nAksi     : " .. State.LastAction
     if txt == lastStatusText then return end
     lastStatusText = txt
@@ -9302,8 +9303,11 @@ function State.refillCore()
     for _, t in ipairs(order) do
         if not live() or enough() then break end
         State.LastAction = ("Isi ulang %s: jalan ke tile (%d,%d)"):format(itemName(sel), t.x, t.y)
+        State.RefillStatus = ("BERJALAN ke tile (%d,%d)"):format(t.x, t.y)
         local walked = walkTo(t.x, t.y, 40, live)
         if not walked and live() then
+            State.RefillStatus = "GAGAL jalan ke tile (%d,%d)"
+            State.RefillStatus = State.RefillStatus:format(t.x, t.y)
             State.LastAction = OrigIsDown and ("Isi ulang GAGAL: tidak ada jalan ke tile (%d,%d)"):format(t.x, t.y)
                 or "Isi ulang GAGAL: hook isDown belum aktif (karakter tidak bisa diarahkan jalan)"
             task.wait(1.5)
@@ -9329,6 +9333,7 @@ function State.refillCore()
     local got = invCount(sel) - before
     if live() then
         State.LastAction = ("Isi ulang selesai (+%d), balik ke posisi farm (%d,%d)"):format(got, hx, hy)
+        State.RefillStatus = ("selesai +%d, balik ke posisi farm"):format(got)
         if not walkTo(hx, hy, 60, live) then
             stopFarm("Gagal balik ke posisi farm setelah isi ulang, Auto Farm dihentikan")
         else
@@ -9340,19 +9345,28 @@ function State.refillCore()
 end
 
 function State.refillDue()
-    if not State.Refill or State.Override or State.RefillBusy or State.DropPause then return false end
-    if not State.Running or os.clock() < (State.RefillOffUntil or 0) then return false end
+    if not State.Refill then State.RefillStatus = "mati"; return false end
+    if State.RefillBusy or State.DropPause then return false end
+    if State.Override then State.RefillStatus = "ditahan (mode Override/Pabrik)"; return false end
+    if not State.Running then return false end
     local sel = farmBlock()
-    if not sel or farmMode() == "Break saja" then return false end
-    if invCount(sel) > (State.RefillAt or 20) then return false end
-    if type(State.RefillTiles) ~= "table" or #State.RefillTiles == 0 then
-        if os.clock() - (State.RefillWarnAt or 0) > 3 then
-            State.RefillWarnAt = os.clock()
-            State.LastAction = "Isi ulang: BELUM ada tile isi-ulang tersimpan (tekan tombol Simpan posisi ini)"
-        end
+    if not sel then State.RefillStatus = "block belum dipilih"; return false end
+    if farmMode() == "Break saja" then State.RefillStatus = "mode Break saja (isi ulang mati)"; return false end
+    local n, at = invCount(sel), (State.RefillAt or 20)
+    local nt = type(State.RefillTiles) == "table" and #State.RefillTiles or 0
+    if os.clock() < (State.RefillOffUntil or 0) then
+        State.RefillStatus = ("jeda %ds (isi ulang terakhir gagal/kosong)"):format(math.ceil(State.RefillOffUntil - os.clock()))
         return false
     end
-    if AutoDrop.Busy then return false end
+    if n > at then
+        State.RefillStatus = ("siaga: stok %d, mulai saat <= %d, tile tersimpan %d"):format(n, at, nt)
+        return false
+    end
+    if nt == 0 then
+        State.RefillStatus = "STOK MENIPIS tapi BELUM ada tile isi-ulang tersimpan"
+        return false
+    end
+    if AutoDrop.Busy then State.RefillStatus = "menunggu Auto Drop selesai"; return false end
     return true
 end
 
@@ -9365,6 +9379,7 @@ function State.refillRun()
         State.DropPause = false
         State.RefillOffUntil = os.clock() + 20
         State.LastAction = "Isi ulang error: " .. tostring(err)
+        State.RefillStatus = "ERROR: " .. tostring(err)
         warn("[n4th] Isi ulang block: " .. tostring(err))
     end
 end
