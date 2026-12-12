@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.36-fix55"
-Session.Build = "2026-12-13-refillscopefix-fix55"
+Session.Version = "v6.7.37-fix56"
+Session.Build = "2026-12-13-refillstopreason-fix56"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3403,6 +3403,7 @@ local function updateStatus()
             for _, t in ipairs(State.RefillTiles or {}) do l[#l + 1] = ("(%d,%d)"):format(t.x, t.y) end
             return #l > 0 and table.concat(l, " ") or "belum ada"
         end)() .. (State.RefillMsg and ("\n   > " .. State.RefillMsg) or ""))
+        .. ((not State.Running and State.StopReason) and ("\nBerhenti karena: " .. tostring(State.StopReason)) or "")
         .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
         .. "\nAksi     : " .. State.LastAction
     if txt == lastStatusText then return end
@@ -3815,6 +3816,8 @@ local function setRunningVisual()
 end
 
 stopFarm = function(reason)
+    if State.Running and reason then State.StopReason = reason end
+    if State.Running and not reason then State.StopReason = "dihentikan manual (tombol STOP)" end
     State.Running = false
     setRunningVisual()
     if reason and not State.Quiet then
@@ -3842,6 +3845,7 @@ local function startFarm()
     table.clear(HitCount)
     table.clear(PlacedAt)
     State.DropPause = false
+    State.StopReason = nil
     State.Running = true
     State.RunId = (State.RunId or 0) + 1
     setRunningVisual()
@@ -9344,9 +9348,21 @@ function State.refillCore()
     if live() then
         State.LastAction = ("Isi ulang selesai (+%d), balik ke posisi farm (%d,%d)"):format(got, hx, hy)
         State.RefillStatus = ("selesai +%d, balik ke posisi farm"):format(got)
-        if not walkTo(hx, hy, 60, live) then
-            stopFarm("Gagal balik ke posisi farm setelah isi ulang, Auto Farm dihentikan")
-        else
+        local back = false
+        for attempt = 1, 4 do
+            State.RefillStatus = ("balik ke posisi break (%d,%d), percobaan %d"):format(hx, hy, attempt)
+            back = walkTo(hx, hy, 60, live)
+            if back or not live() then break end
+            task.wait(1)
+        end
+        if live() and not back then
+            local cs = playerState()
+            local cx, cy = 0, 0
+            if cs then cx, cy = startNode(cs) end
+            State.RefillStatus = ("GAGAL balik ke (%d,%d), karakter di (%d,%d)"):format(hx, hy, cx, cy)
+            stopFarm(("Gagal balik ke posisi break (%d,%d) setelah isi ulang; karakter di (%d,%d)"):format(hx, hy, cx, cy))
+        elseif back then
+            State.RefillStatus = "selesai, lanjut place/break"
             State.LastAction = "Lanjut Auto Farm"
         end
     end
