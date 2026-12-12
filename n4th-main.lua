@@ -4,7 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Build = "2026-12-12-netscan-fix41"
+Session.Version = "v6.7.24-fix43"
+Session.Build = "2026-12-12-refresh-fix43"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -7561,6 +7562,148 @@ function AutoPlace.scanNet(seconds)
     return text
 end
 
+-- ===== Scan handler tombol Respawn =====
+-- Scan Net membuktikan Respawn TIDAK mengirim paket khusus (hanya paket "move" dengan posisi spawn),
+-- jadi respawn dijalankan di sisi client. Scan ini membaca fungsi (handler) yang dipasang ke tombol
+-- Respawn: sumber, konstanta, dan upvalue-nya. Tujuannya menemukan fungsi respawn game supaya bisa
+-- dipanggil langsung tanpa membuka / menutup menu. Scan ini TIDAK menekan Respawn.
+function AutoPlace.scanHandler()
+    local out = {}
+    local function add(s) out[#out + 1] = s end
+    local function finish()
+        local text = table.concat(out, "\n")
+        print(text)
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if type(clip) == "function" then pcall(clip, text) end
+        return text
+    end
+    local function api(...)
+        for _, f in ipairs({ ... }) do
+            if type(f) == "function" then return f end
+        end
+    end
+    local getInfo = api(debug and debug.getinfo, getinfo)
+    local getConsts = api(debug and debug.getconstants, getconstants)
+    local getUps = api(debug and debug.getupvalues, getupvalues)
+    local getProtos = api(debug and debug.getprotos, getprotos)
+    add(("API: getinfo=%s constants=%s upvalues=%s protos=%s getconnections=%s"):format(tostring(getInfo ~= nil),
+        tostring(getConsts ~= nil), tostring(getUps ~= nil), tostring(getProtos ~= nil), tostring(type(getconnections) == "function")))
+
+    local function short(v)
+        local t = type(v)
+        if t == "string" then return ("%q"):format(#v > 40 and (v:sub(1, 40) .. "...") or v) end
+        if t == "table" then
+            local keys, n = {}, 0
+            for k, x in pairs(v) do
+                n = n + 1
+                if n > 12 then keys[#keys + 1] = "..." break end
+                keys[#keys + 1] = tostring(k) .. (type(x) == "function" and "()" or "")
+            end
+            return "table{" .. table.concat(keys, ",") .. "}"
+        end
+        return tostring(v)
+    end
+    local function constList(fn)
+        if not getConsts then return "-" end
+        local ok, list = pcall(getConsts, fn)
+        if not ok or type(list) ~= "table" then return "-" end
+        local parts, n = {}, 0
+        for _, c in pairs(list) do
+            if type(c) == "string" or type(c) == "number" then
+                n = n + 1
+                if n > 40 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = short(c)
+            end
+        end
+        return table.concat(parts, " ")
+    end
+    local function infoLine(fn)
+        if not getInfo then return "(tanpa getinfo)" end
+        local ok, i = pcall(getInfo, fn)
+        if not ok or type(i) ~= "table" then return "(getinfo gagal)" end
+        return ("src=%s line=%s name=%s params=%s"):format(tostring(i.short_src or i.source), tostring(i.linedefined),
+            tostring(i.name), tostring(i.numparams))
+    end
+    local function describe(fn, indent, depth)
+        add(indent .. "fungsi: " .. infoLine(fn))
+        add(indent .. "konstanta: " .. constList(fn))
+        if getUps then
+            local ok, ups = pcall(getUps, fn)
+            if ok and type(ups) == "table" then
+                local n = 0
+                for k, v in pairs(ups) do
+                    n = n + 1
+                    if n > 25 then add(indent .. "upvalue: ...dipotong") break end
+                    add(("%supvalue[%s] = %s"):format(indent, tostring(k), short(v)))
+                    if type(v) == "function" and depth < 1 then describe(v, indent .. "    ", depth + 1) end
+                end
+            end
+        end
+        if getProtos and depth < 1 then
+            local ok, protos = pcall(getProtos, fn)
+            if ok and type(protos) == "table" then
+                for i, p in ipairs(protos) do
+                    if i > 6 then break end
+                    add(("%sproto[%d]: %s"):format(indent, i, infoLine(p)))
+                    add(("%s  konstanta: %s"):format(indent, constList(p)))
+                end
+            end
+        end
+    end
+
+    -- buka menu seperti Scan UI (hanya kalau tertutup), lalu ambil tombol Respawn
+    local wasOpen = #AutoPlace.visibleMenuButtons() > 0
+    local mb = AutoPlace.menuCandidates()[1]
+    if mb and not wasOpen then
+        AutoPlace.clickGui(mb)
+        task.wait(1.2)
+    end
+    local list, why = AutoPlace.settledMenu()
+    add(("Menu sudah terbuka sebelum scan: %s"):format(tostring(wasOpen)))
+    if not list then
+        add("Menu tidak siap: " .. tostring(why) .. ". Scan dibatalkan (tidak menebak tombol).")
+        if mb and not wasOpen and #AutoPlace.visibleMenuButtons() > 0 then AutoPlace.clickGui(mb) end
+        return finish()
+    end
+    local btn = list[AutoPlace.RespawnIndex]
+    add(("Tombol #%d: %s [%s] teks=%s"):format(AutoPlace.RespawnIndex, btn:GetFullName():gsub("^Players%.[^%.]+%.", ""),
+        btn.ClassName, tostring(btn.Text)))
+    for i, b in ipairs(list) do add(("  #%d teks=%s"):format(i, tostring(b.Text))) end
+
+    local total = 0
+    if type(getconnections) == "function" then
+        for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down", "MouseButton1Up" }) do
+            local okS, sig = pcall(function() return btn[sigName] end)
+            local okC, conns = false, nil
+            if okS and sig then okC, conns = pcall(getconnections, sig) end
+            if okC and type(conns) == "table" and #conns > 0 then
+                add(("Sinyal %s: %d koneksi"):format(sigName, #conns))
+                for ci, c in ipairs(conns) do
+                    total = total + 1
+                    local okF, fn = pcall(Session.connectionFunction, c)
+                    if okF and type(fn) == "function" then
+                        add(("  koneksi %d:"):format(ci))
+                        describe(fn, "    ", 0)
+                    else
+                        add(("  koneksi %d: fungsi tidak terbaca"):format(ci))
+                    end
+                end
+            end
+        end
+    end
+    if total == 0 then add("Tidak ada koneksi terbaca di tombol Respawn.") end
+
+    -- tutup menu lagi (hanya kalau kita yang membukanya, dan hanya sekali)
+    local opened = mb and not wasOpen
+    if opened and #AutoPlace.visibleMenuButtons() > 0 then AutoPlace.clickGui(mb) end
+    task.wait(1.2)
+    -- apakah tombol Respawn masih ada setelah menu tertutup? (kalau ya: handler bisa diambil tanpa buka menu)
+    local still = btn.Parent ~= nil and btn:IsDescendantOf(PlayerGui)
+    add(("Setelah menu tertutup: objek tombol masih ada=%s, terlihat=%s"):format(tostring(still),
+        tostring(still and AutoPlace.guiVisible(btn))))
+    return finish()
+end
+
 local function placeLoop()
     local P = AutoPlace
     local lastUi, retry = 0, 0
@@ -10555,7 +10698,7 @@ Session.InitStep = "membuat menu WindUI"
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "n4th",
     Icon = "sprout",
-    Author = "v6.7.22-fix41 | Tester",
+    Author = tostring(Session.Version) .. " | Tester",
     Folder = "n4thOpus",
     Size = UDim2.fromOffset(640, 380),
     Theme = "Dark",
@@ -10668,6 +10811,58 @@ end
 
 -- ===== TAB: FARM =====
 local FarmTab = makeTab("Farm", "pickaxe", "farm")
+
+-- ===== Versi & Refresh (update dari GitHub) =====
+Session.UpdateUrl = "https://raw.githubusercontent.com/mathwsst-png/testing1/refs/heads/main/n4th-main.lua"
+Session.Refreshing = false
+-- Unduh script terbaru. Script lama TETAP jalan kalau unduhan gagal / file rusak / versi sama.
+-- Hanya kalau build berbeda, file baru dikompilasi dulu lalu dijalankan (script baru menutup yang lama sendiri).
+function Session.refresh()
+    if Session.Refreshing then
+        notify("Refresh", "Masih memeriksa update, tunggu sebentar", 3)
+        return
+    end
+    Session.Refreshing = true
+    local ok, res = pcall(function()
+        -- parameter waktu supaya tidak terpakai cache lama
+        local source = Session.download(Session.UpdateUrl .. "?t=" .. tostring(os.time()))
+        local remoteBuild = source:match('Session%.Build%s*=%s*"([^"]+)"')
+        local remoteVer = source:match('Session%.Version%s*=%s*"([^"]+)"')
+        if not remoteBuild then return "File update tidak punya penanda build, dibatalkan" end
+        if remoteBuild == Session.Build then
+            return ("Sudah versi terbaru (%s)"):format(tostring(Session.Version))
+        end
+        local fn, err = loadstring(source, "n4th-main")
+        if type(fn) ~= "function" then return "File update tidak bisa dikompilasi: " .. tostring(err) end
+        notify("Update ditemukan", ("%s -> %s. Memuat ulang..."):format(tostring(Session.Version), tostring(remoteVer or remoteBuild)), 4)
+        task.spawn(function()
+            task.wait(0.4)
+            local okRun, errRun = pcall(fn)
+            if not okRun then warn("[n4th] Refresh gagal dijalankan: " .. tostring(errRun)) end
+        end)
+        return nil
+    end)
+    Session.Refreshing = false
+    if not ok then
+        notify("Refresh gagal", tostring(res), 6)
+    elseif res then
+        notify("Refresh", res, 5)
+    end
+end
+
+safe(function()
+    FarmTab:Paragraph({
+        Title = "Versi " .. tostring(Session.Version),
+        Desc = "Build: " .. tostring(Session.Build),
+    })
+end)
+safe(function()
+    FarmTab:Button({
+        Title = "Refresh (update terbaru)",
+        Desc = "Unduh n4th-main.lua terbaru dari GitHub. Kalau versinya beda, script dimuat ulang otomatis. Kalau unduhan gagal, script yang sekarang tetap jalan",
+        Callback = function() task.spawn(Session.refresh) end,
+    })
+end)
 
 safe(function()
     UI.Status = FarmTab:Paragraph({ Title = "Status", Desc = "-" })
@@ -10980,6 +11175,18 @@ do
                 task.spawn(function()
                     AutoPlace.scanNet(20)
                     notify("Scan Net selesai", "Hasil disalin ke clipboard dan dicetak di console", 4)
+                end)
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Scan Handler Respawn (salin ke clipboard)",
+            Desc = "Membuka menu pojok kanan atas, membaca fungsi yang terpasang di tombol Respawn (TIDAK menekannya), lalu menutup menu. Jalankan dengan menu tertutup, kirim hasilnya ke saya",
+            Callback = function()
+                task.spawn(function()
+                    AutoPlace.scanHandler()
+                    notify("Scan Handler selesai", "Hasil disalin ke clipboard dan dicetak di console", 4)
                 end)
             end,
         })
