@@ -2755,13 +2755,26 @@ local function breakableAt(x, y)
     return State.BreakBackground and bg ~= nil and bg ~= 0 and canBreak(bg)
 end
 
+-- Pencatat alasan gagal (disimpan di State supaya tidak menambah jumlah local di file)
+function State.breakLog(msg)
+    State.LastAction = msg
+    local now = os.clock()
+    if now - (State.LastBreakWarn or 0) > 3 then
+        State.LastBreakWarn = now
+        print("[n4th][break] " .. msg)
+    end
+end
+
 -- Pukul 1 kali. Hasil: "hit" / "broke" / nil
 -- includeBg = ikut pecah background
 local function tryBreak(x, y, includeBg, onlyId, onlyLayer)
     if includeBg == nil then includeBg = State.BreakBackground end
     local key = x .. "," .. y
     local fg = tileAt("fg", x, y)
-    if fg == nil then return nil end
+    if fg == nil then
+        State.breakLog(("tryBreak (%d,%d): tile di luar world / data world kosong"):format(x, y))
+        return nil
+    end
     local bg = tileAt("bg", x, y)
     local layer, id
     if fg ~= 0 then
@@ -2769,7 +2782,14 @@ local function tryBreak(x, y, includeBg, onlyId, onlyLayer)
     elseif includeBg and bg ~= 0 then
         layer, id = "bg", bg
     end
-    if not layer or not canBreak(id) then return nil end
+    if not layer then return nil end -- tile kosong: normal, tidak dicatat
+    if not canBreak(id) then
+        local it = ItemDB[id]
+        State.breakLog(("tryBreak (%d,%d): id=%s (%s) ditolak canBreak | hits=%s lock=%s area=%s vend=%s display=%s"):format(
+            x, y, tostring(id), tostring(it and it.name), tostring(it and it.hits),
+            tostring(it and it.lock), tostring(it and it.area), tostring(it and it.vend), tostring(it and it.display)))
+        return nil
+    end
     if onlyId and (layer ~= (onlyLayer or "fg") or id ~= onlyId) then return nil end
 
     -- tunggu sebentar kalau tile baru di-place
@@ -2780,22 +2800,33 @@ local function tryBreak(x, y, includeBg, onlyId, onlyLayer)
         PlacedAt[key] = nil
     end
 
-    if onlyId and (not Clear.Running or Clear.TargetId ~= onlyId or not Refs.Punch
-        or not Refs.World or Refs.World.fg ~= Clear.TargetGrid or Refs.World.name ~= Clear.TargetWorld
-        or tileAt(onlyLayer or "fg", x, y) ~= onlyId) then return nil end
     if onlyId then
+        if not Clear.Running then return nil end
+        if Clear.TargetId ~= onlyId or not Refs.Punch or not Refs.World
+            or Refs.World.fg ~= Clear.TargetGrid or Refs.World.name ~= Clear.TargetWorld
+            or tileAt(onlyLayer or "fg", x, y) ~= onlyId then
+            State.breakLog(("tryBreak (%d,%d): Auto Break ditolak | target=%s punch=%s world/grid berubah=%s"):format(
+                x, y, tostring(Clear.TargetId), tostring(Refs.Punch ~= nil),
+                tostring(not Refs.World or Refs.World.fg ~= Clear.TargetGrid or Refs.World.name ~= Clear.TargetWorld)))
+            return nil
+        end
+        -- FIX: tolak hanya kalau Rayman BENAR-BENAR aktif (dulu error pcall ikut menolak semua tile)
         local ray = rawget(Refs.World, "raymanOn")
         if type(ray) == "function" then
             local ok, on = pcall(ray)
-            if not ok or on then return nil end
+            if ok and on then
+                State.breakLog("tryBreak: Rayman's Fist aktif, Auto Break ditolak")
+                return nil
+            end
         end
     end
+
     if Refs.Punch then
         State.ScriptPunch = true
         local ok, err = pcall(Refs.Punch, x, y, State.MutePunch or nil, nil)
         State.ScriptPunch = false
         if not ok then
-            State.LastAction = "Error pukul: " .. tostring(err)
+            State.breakLog("Error pukul: " .. tostring(err))
             return nil
         end
         if State.Visual then Anim.swing(x, y, "punch") end
