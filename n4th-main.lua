@@ -3771,6 +3771,14 @@ local function farmLoop(runId)
         if not acted then
             local sel = farmBlock()
             if outOfBlock or (doPlace and sel and invCount(sel) <= 0) then
+                -- isi ulang aktif & ada tile ditandai: jangan stop, tunggu thread isi-ulang jalan ke tile
+                if State.Refill and not State.Override and type(State.RefillTiles) == "table"
+                    and #State.RefillTiles > 0 and farmMode() ~= "Break saja"
+                    and os.clock() >= (State.RefillOffUntil or 0) then
+                    State.LastAction = "Stok habis, menunggu isi ulang ke tile yang ditandai"
+                    if not waitMs(300) then break end
+                    continue
+                end
                 stopFarm("Block " .. itemName(sel) .. " di inventori habis")
                 return
             end
