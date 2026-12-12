@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.35-fix54"
-Session.Build = "2026-12-13-refilltilesave-fix54"
+Session.Version = "v6.7.36-fix55"
+Session.Build = "2026-12-13-refillscopefix-fix55"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -4085,6 +4085,11 @@ local function startNode(s)
     end
     return nx, ny
 end
+-- diekspor: tombol di tab Farm berada di luar scope local ini (penyebab tombol simpan tile error diam-diam)
+Session.startNode = startNode
+Session.getPlayerTile = getPlayerTile
+Session.updateStatus = updateStatus
+Session.notify = notify
 
 -- ---------- Antrian prioritas untuk A* ----------
 local function heapPush(hf, hi, n, f, i)
@@ -11449,17 +11454,17 @@ safe(function()
                 State.RefillMsg = msg
                 State.LastAction = msg
                 print("[n4th] " .. msg)
-                notify("Isi ulang", msg, 3)
-                pcall(updateStatus)
+                if Session.notify then pcall(Session.notify, "Isi ulang", msg, 3) end
+                if Session.updateStatus then pcall(Session.updateStatus) end
             end
             local ok, err = pcall(function()
                 if type(State.RefillTiles) ~= "table" then State.RefillTiles = {} end
                 local x, y
-                local s = playerState()
-                if s then
-                    x, y = startNode(s)
-                else
-                    x, y = getPlayerTile() -- cadangan: posisi yang sama dengan baris "Karakter" di Status
+                local s = Session.playerState and Session.playerState()
+                if s and Session.startNode then
+                    x, y = Session.startNode(s)
+                elseif Session.getPlayerTile then
+                    x, y = Session.getPlayerTile() -- cadangan: posisi yang sama dengan baris "Karakter" di Status
                 end
                 if type(x) ~= "number" or type(y) ~= "number" then
                     say("Tile TIDAK disimpan: posisi karakter tidak terbaca")
@@ -11482,8 +11487,9 @@ safe(function()
         Callback = function()
             State.RefillTiles = {}
             State.LastAction = "Tile isi-ulang dihapus"
-            notify("Isi ulang", "Semua tile isi-ulang dihapus", 3)
-            pcall(updateStatus)
+            State.RefillMsg = "Semua tile isi-ulang dihapus"
+            if Session.notify then pcall(Session.notify, "Isi ulang", "Semua tile isi-ulang dihapus", 3) end
+            if Session.updateStatus then pcall(Session.updateStatus) end
         end,
     })
 end)
