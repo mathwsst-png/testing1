@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.37-fix56"
-Session.Build = "2026-12-13-refillstopreason-fix56"
+Session.Version = "v6.7.38-fix57"
+Session.Build = "2026-12-13-breakpos-fix57"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3403,6 +3403,7 @@ local function updateStatus()
             for _, t in ipairs(State.RefillTiles or {}) do l[#l + 1] = ("(%d,%d)"):format(t.x, t.y) end
             return #l > 0 and table.concat(l, " ") or "belum ada"
         end)() .. (State.RefillMsg and ("\n   > " .. State.RefillMsg) or ""))
+        .. (State.BreakPos and ("\nPosisi break: (" .. State.BreakPos.x .. "," .. State.BreakPos.y .. ")") or "\nPosisi break: belum ditandai (pakai posisi saat isi ulang mulai)")
         .. ((not State.Running and State.StopReason) and ("\nBerhenti karena: " .. tostring(State.StopReason)) or "")
         .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
         .. "\nAksi     : " .. State.LastAction
@@ -9296,7 +9297,11 @@ function State.refillCore()
     if not sel or type(tiles) ~= "table" or #tiles == 0 then return end
     local s = playerState()
     if not s or s.dead then return end
+    if not OrigIsDown then pcall(Session.bindIsDown) end -- hook gerak belum terpasang: coba pasang dulu
     local hx, hy = startNode(s)
+    if type(State.BreakPos) == "table" and type(State.BreakPos.x) == "number" then
+        hx, hy = State.BreakPos.x, State.BreakPos.y -- posisi break yang ditandai
+    end
     local runId = State.RunId
     local function live() return State.Running and alive() and State.RunId == runId end
     local before = invCount(sel)
@@ -9322,8 +9327,13 @@ function State.refillCore()
         if not walked and live() then
             State.RefillStatus = "GAGAL jalan ke tile (%d,%d)"
             State.RefillStatus = State.RefillStatus:format(t.x, t.y)
-            State.LastAction = OrigIsDown and ("Isi ulang GAGAL: tidak ada jalan ke tile (%d,%d)"):format(t.x, t.y)
-                or "Isi ulang GAGAL: hook isDown belum aktif (karakter tidak bisa diarahkan jalan)"
+            local cs = playerState()
+            local why = (not OrigIsDown) and "hook isDown belum aktif"
+                or (not Refs.World) and "data world belum ada"
+                or (cs and cs.grounded == false) and "karakter sedang di udara"
+                or "tidak ada jalan (A*)"
+            State.RefillStatus = ("GAGAL jalan ke tile (%d,%d): %s"):format(t.x, t.y, why)
+            State.LastAction = "Isi ulang GAGAL: " .. why
             task.wait(1.5)
         end
         if walked then
@@ -9351,6 +9361,11 @@ function State.refillCore()
         local back = false
         for attempt = 1, 4 do
             State.RefillStatus = ("balik ke posisi break (%d,%d), percobaan %d"):format(hx, hy, attempt)
+            local cs0 = playerState()
+            if cs0 then
+                local ax, ay = startNode(cs0)
+                if ax == hx and ay == hy then back = true break end
+            end
             back = walkTo(hx, hy, 60, live)
             if back or not live() then break end
             task.wait(1)
@@ -11496,6 +11511,38 @@ safe(function()
                 say(("Tile (%d,%d) DISIMPAN. Total %d tile"):format(x, y, #State.RefillTiles))
             end)
             if not ok then say("Simpan tile ERROR: " .. tostring(err)) end
+        end,
+    })
+    Box.FarmCtl:Button({
+        Title = "Simpan posisi ini sebagai posisi break",
+        Desc = "Berdiri di tempat kamu break/place, lalu tekan. Setelah isi ulang, karakter balik ke sini",
+        Callback = function()
+            local ok, err = pcall(function()
+                local s = Session.playerState and Session.playerState()
+                local x, y
+                if s and Session.startNode then x, y = Session.startNode(s)
+                elseif Session.getPlayerTile then x, y = Session.getPlayerTile() end
+                local msg
+                if type(x) ~= "number" then
+                    msg = "Posisi break TIDAK disimpan: posisi karakter tidak terbaca"
+                else
+                    State.BreakPos = { x = x, y = y }
+                    msg = ("Posisi break DISIMPAN (%d,%d)"):format(x, y)
+                end
+                State.RefillMsg = msg
+                State.LastAction = msg
+                if Session.notify then pcall(Session.notify, "Isi ulang", msg, 3) end
+                if Session.updateStatus then pcall(Session.updateStatus) end
+            end)
+            if not ok then State.RefillMsg = "Simpan posisi break ERROR: " .. tostring(err) end
+        end,
+    })
+    Box.FarmCtl:Button({
+        Title = "Hapus posisi break",
+        Callback = function()
+            State.BreakPos = nil
+            State.RefillMsg = "Posisi break dihapus"
+            if Session.updateStatus then pcall(Session.updateStatus) end
         end,
     })
     Box.FarmCtl:Button({
