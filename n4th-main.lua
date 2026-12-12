@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.34-fix53"
-Session.Build = "2026-12-13-refilltilenotif-fix53"
+Session.Version = "v6.7.35-fix54"
+Session.Build = "2026-12-13-refilltilesave-fix54"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3402,7 +3402,7 @@ local function updateStatus()
             local l = {}
             for _, t in ipairs(State.RefillTiles or {}) do l[#l + 1] = ("(%d,%d)"):format(t.x, t.y) end
             return #l > 0 and table.concat(l, " ") or "belum ada"
-        end)())
+        end)() .. (State.RefillMsg and ("\n   > " .. State.RefillMsg) or ""))
         .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
         .. "\nAksi     : " .. State.LastAction
     if txt == lastStatusText then return end
@@ -9353,7 +9353,7 @@ function State.refillDue()
     if not State.Refill then State.RefillStatus = "mati"; return false end
     if State.RefillBusy or State.DropPause then return false end
     if State.Override then State.RefillStatus = "ditahan (mode Override/Pabrik)"; return false end
-    if not State.Running then return false end
+    if not State.Running then State.RefillStatus = "menunggu Auto Farm dijalankan"; return false end
     local sel = farmBlock()
     if not sel then State.RefillStatus = "block belum dipilih"; return false end
     if farmMode() == "Break saja" then State.RefillStatus = "mode Break saja (isi ulang mati)"; return false end
@@ -11445,22 +11445,36 @@ safe(function()
         Title = "Simpan posisi ini sebagai tile isi-ulang",
         Desc = "Berdiri di tile tempat block tergeletak, lalu tekan. Bisa berkali-kali",
         Callback = function()
-            local s = playerState()
-            if not s then
-                notify("Isi ulang", "Karakter tidak ditemukan, tile tidak disimpan", 3)
-                return
+            local function say(msg)
+                State.RefillMsg = msg
+                State.LastAction = msg
+                print("[n4th] " .. msg)
+                notify("Isi ulang", msg, 3)
+                pcall(updateStatus)
             end
-            local x, y = startNode(s)
-            for i, t in ipairs(State.RefillTiles) do
-                if t.x == x and t.y == y then
-                    notify("Isi ulang", ("Tile (%d,%d) sudah tersimpan (#%d), total %d tile"):format(x, y, i, #State.RefillTiles), 3)
+            local ok, err = pcall(function()
+                if type(State.RefillTiles) ~= "table" then State.RefillTiles = {} end
+                local x, y
+                local s = playerState()
+                if s then
+                    x, y = startNode(s)
+                else
+                    x, y = getPlayerTile() -- cadangan: posisi yang sama dengan baris "Karakter" di Status
+                end
+                if type(x) ~= "number" or type(y) ~= "number" then
+                    say("Tile TIDAK disimpan: posisi karakter tidak terbaca")
                     return
                 end
-            end
-            State.RefillTiles[#State.RefillTiles + 1] = { x = x, y = y }
-            State.LastAction = ("Tile isi-ulang #%d disimpan (%d,%d)"):format(#State.RefillTiles, x, y)
-            notify("Isi ulang", ("Tile (%d,%d) disimpan. Total %d tile"):format(x, y, #State.RefillTiles), 3)
-            pcall(updateStatus)
+                for i, t in ipairs(State.RefillTiles) do
+                    if t.x == x and t.y == y then
+                        say(("Tile (%d,%d) sudah tersimpan (#%d), total %d tile"):format(x, y, i, #State.RefillTiles))
+                        return
+                    end
+                end
+                State.RefillTiles[#State.RefillTiles + 1] = { x = x, y = y }
+                say(("Tile (%d,%d) DISIMPAN. Total %d tile"):format(x, y, #State.RefillTiles))
+            end)
+            if not ok then say("Simpan tile ERROR: " .. tostring(err)) end
         end,
     })
     Box.FarmCtl:Button({
