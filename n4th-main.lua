@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.33-fix52"
-Session.Build = "2026-12-13-refillstatus-fix52"
+Session.Version = "v6.7.34-fix53"
+Session.Build = "2026-12-13-refilltilenotif-fix53"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3398,7 +3398,12 @@ local function updateStatus()
         .. "\nPlace/Break/Collect : " .. State.Placed .. " / " .. State.Broken .. " / " .. State.Collected
         .. (State.CollectFail > 0 and (" (ditolak " .. State.CollectFail .. ")") or "")
         .. (State.Dropped > 0 and ("\nDrop seed: di-drop " .. State.Dropped) or "")
-        .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "")
+        .. ("\nTile isi-ulang: " .. (function()
+            local l = {}
+            for _, t in ipairs(State.RefillTiles or {}) do l[#l + 1] = ("(%d,%d)"):format(t.x, t.y) end
+            return #l > 0 and table.concat(l, " ") or "belum ada"
+        end)())
+        .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
         .. "\nAksi     : " .. State.LastAction
     if txt == lastStatusText then return end
     lastStatusText = txt
@@ -11441,13 +11446,21 @@ safe(function()
         Desc = "Berdiri di tile tempat block tergeletak, lalu tekan. Bisa berkali-kali",
         Callback = function()
             local s = playerState()
-            if not s then return end
+            if not s then
+                notify("Isi ulang", "Karakter tidak ditemukan, tile tidak disimpan", 3)
+                return
+            end
             local x, y = startNode(s)
-            for _, t in ipairs(State.RefillTiles) do
-                if t.x == x and t.y == y then return end
+            for i, t in ipairs(State.RefillTiles) do
+                if t.x == x and t.y == y then
+                    notify("Isi ulang", ("Tile (%d,%d) sudah tersimpan (#%d), total %d tile"):format(x, y, i, #State.RefillTiles), 3)
+                    return
+                end
             end
             State.RefillTiles[#State.RefillTiles + 1] = { x = x, y = y }
             State.LastAction = ("Tile isi-ulang #%d disimpan (%d,%d)"):format(#State.RefillTiles, x, y)
+            notify("Isi ulang", ("Tile (%d,%d) disimpan. Total %d tile"):format(x, y, #State.RefillTiles), 3)
+            pcall(updateStatus)
         end,
     })
     Box.FarmCtl:Button({
@@ -11455,6 +11468,8 @@ safe(function()
         Callback = function()
             State.RefillTiles = {}
             State.LastAction = "Tile isi-ulang dihapus"
+            notify("Isi ulang", "Semua tile isi-ulang dihapus", 3)
+            pcall(updateStatus)
         end,
     })
 end)
