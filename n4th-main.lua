@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.31-fix50"
-Session.Build = "2026-12-13-seedbox-fix50"
+Session.Version = "v6.7.32-fix51"
+Session.Build = "2026-12-13-fallcollect-fix51"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3148,8 +3148,11 @@ local function inTile(t, x, y)
 end
 
 -- Mode Remote: drop sering memantul / bergeser dari tile asalnya, jadi toleransinya lebih lebar
+-- Seed / block punya gravitasi: jatuh dari tile asal sampai menimpa lantai. Area ini mencakup kolom
+-- di bawah tile (sampai FALL tile) supaya drop yang sudah jatuh tetap ikut diambil.
+local FALL_TILES = 8
 local function inTileWide(t, x, y)
-    return x >= t.x - 0.9 and x < t.x + 1.9 and y >= t.y - 0.9 and y < t.y + 1.9
+    return x >= t.x - 0.9 and x < t.x + 1.9 and y >= t.y - 0.9 and y < t.y + 1.9 + FALL_TILES
 end
 
 -- ---------- Collector cepat ----------
@@ -3681,6 +3684,7 @@ local function farmLoop(runId)
                 forceTakeTiles(tiles, px, py, 1.5) -- paksa: sisa drop diambil langsung, abaikan backoff
             elseif Drops.touchAll then
                 Drops.touchAll(tiles, px, py)
+                if not State.DropPause then Drops.fetchFallen(tiles, px, py, runId) end
             end
         end
 
@@ -5094,6 +5098,29 @@ function Move.fetchDrops(live, maxDist, filter, maxSec)
     end
     releaseInput()
     return got
+end
+
+-- Drop yang sudah jatuh ke bawah tile grid (di luar jangkauan sentuhan badan): datangi, lalu balik ke posisi kerja.
+function Drops.fetchFallen(tiles, px, py, runId)
+    local function fell(d)
+        if type(d) ~= "table" or type(d.x) ~= "number" or (d.armed == false and d.id ~= 112) then return false end
+        for _, t in ipairs(tiles) do
+            if inTileWide(t, d.x, d.y) then return true end
+        end
+        return false
+    end
+    local pending, nowc = false, os.clock()
+    for _, d in ipairs(Drops.list or {}) do
+        if type(d) == "table" and (d.n or 0) > 0 and canTry(d, nowc) and fell(d) then pending = true break end
+    end
+    if not pending then return end
+    local function liveFarm() return State.Running and alive() and State.RunId == runId and not State.DropPause end
+    Move.fetchDrops(liveFarm, 10, fell, 6)
+    local cs = playerState()
+    if cs and liveFarm() then
+        local sx, sy = startNode(cs)
+        if sx ~= px or sy ~= py then Auto.walkTo(px, py, 20, liveFarm) end
+    end
 end
 
 local function autoBegin()
