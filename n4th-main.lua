@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.29-fix48"
-Session.Build = "2026-12-13-remoteforce-fix48"
+Session.Version = "v6.7.30-fix49"
+Session.Build = "2026-12-13-refill-fix49"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -694,6 +694,10 @@ local State = {
     SeedKeep = 0,                 -- seed yang disisakan
     Dropped = 0,
     DropPause = false,            -- Auto Farm dijeda sementara (sedang pergi drop)
+    Refill = false,               -- stok block menipis -> ambil block dari tile isi-ulang, lalu balik
+    RefillAt = 20,                -- mulai isi ulang kalau stok block <= angka ini
+    RefillTarget = 0,             -- berhenti ambil kalau stok sudah segini (0 = ambil semua drop di tile)
+    RefillTiles = {},             -- daftar tile tempat block tergeletak: { {x=, y=}, ... }
 }
 
 local Misc = {
@@ -1888,6 +1892,7 @@ Config.add("Farm", State, {
     "CalibX", "CalibY", "AntiAfk", "MutePunch", "Visual", "LiteMode", "AutoCollect", "MultiTarget",
     "CollectAround", "CollectRadius", "CollectMode", "FastPunch", "FastPunchHits", "FastPunchMs",
     "WorldBreakId", "WorldBreakCollect", "MinPlayersOn", "MinPlayers",
+    "Refill", "RefillAt", "RefillTarget", "RefillTiles",
 })
 Config.add("AutoPlace", AutoPlace, { "BlockId", "PlaceMs", "P1X", "P1Y", "P2X", "P2Y", "Loop", "RespawnOnEmpty", "Chain" })
 Config.add("RouteDrop", RouteDrop, { "TargetId", "PlatformId", "DropX", "DropY", "DropFace", "Direction" })
@@ -9226,6 +9231,84 @@ task.spawn(function()
     end
 end)
 
+-- Auto Farm: stok block tinggal sedikit -> jeda place/break, jalan ke tile isi-ulang terdekat
+-- (block tergeletak sebagai drop), pungut, lalu balik ke posisi farm dan lanjut.
+function State.refillOnce()
+    local sel = farmBlock()
+    local tiles = State.RefillTiles
+    if not sel or type(tiles) ~= "table" or #tiles == 0 then return end
+    local s = playerState()
+    if not s or s.dead then return end
+    local hx, hy = startNode(s)
+    local runId = State.RunId
+    local function live() return State.Running and alive() and State.RunId == runId end
+    local before = invCount(sel)
+    State.DropPause = true
+    task.wait(0.8) -- tunggu pukulan terakhir selesai
+    -- urut dari tile terdekat
+    local order = {}
+    for _, t in ipairs(tiles) do
+        if type(t) == "table" and type(t.x) == "number" and type(t.y) == "number" then order[#order + 1] = t end
+    end
+    table.sort(order, function(a, b)
+        return (a.x - hx) ^ 2 + (a.y - hy) ^ 2 < (b.x - hx) ^ 2 + (b.y - hy) ^ 2
+    end)
+    local function enough()
+        local target = State.RefillTarget or 0
+        return target > 0 and invCount(sel) >= target
+    end
+    for _, t in ipairs(order) do
+        if not live() or enough() then break end
+        State.LastAction = ("Isi ulang %s: jalan ke tile (%d,%d)"):format(itemName(sel), t.x, t.y)
+        if walkTo(t.x, t.y, 40, live) then
+            task.wait(0.15)
+            Move.fetchDrops(live, 4, function(d) return d.id == sel end, 10)
+            if State.CollectMode == "Remote" then -- tambahan: ambil sisa lewat remote
+                local list = Drops.list
+                if list then
+                    for _, d in ipairs(list) do
+                        if type(d) == "table" and d.id == sel and (d.n or 0) > 0 and type(d.x) == "number"
+                            and math.abs(d.x - (t.x + 0.5)) <= 4 and math.abs(d.y - (t.y + 0.5)) <= 4 then
+                            DropFailUntil[d.uid] = nil
+                            task.spawn(takeDrop, d)
+                        end
+                    end
+                    task.wait(0.4)
+                end
+            end
+        end
+    end
+    local got = invCount(sel) - before
+    if live() then
+        State.LastAction = ("Isi ulang selesai (+%d), balik ke posisi farm (%d,%d)"):format(got, hx, hy)
+        if not walkTo(hx, hy, 60, live) then
+            stopFarm("Gagal balik ke posisi farm setelah isi ulang, Auto Farm dihentikan")
+        else
+            State.LastAction = "Lanjut Auto Farm"
+        end
+    end
+    if got <= 0 then State.RefillOffUntil = os.clock() + 20 end -- tile kosong: jangan bolak-balik terus
+    State.DropPause = false
+end
+
+task.spawn(function()
+    while alive() do
+        task.wait(0.5)
+        if State.Refill and State.Running and not State.Override and not State.DropPause
+            and not AutoDrop.Busy and #State.RefillTiles > 0 and os.clock() >= (State.RefillOffUntil or 0) then
+            local sel = farmBlock()
+            if sel and farmMode() ~= "Break saja" and invCount(sel) <= (State.RefillAt or 20) then
+                local ok, err = pcall(State.refillOnce)
+                if not ok then
+                    State.DropPause = false
+                    State.RefillOffUntil = os.clock() + 20
+                    warn("[n4th] Isi ulang block: " .. tostring(err))
+                end
+            end
+        end
+    end
+end)
+
 local PHASE_NAME = { panen = "PANEN", tanam = "TANAM", ["break"] = "BREAK", tunggu = "TUNGGU" }
 
 local function breakReady()
@@ -11176,6 +11259,50 @@ addNumber(Box.FarmCtl, {
     Callback = function(v) State.CollectRadius = math.floor(v) end,
 })
 
+
+safe(function()
+    Box.FarmCtl:Toggle({
+        Title = "Isi ulang block otomatis",
+        Desc = "Stok block terpilih menipis: place/break berhenti, karakter ambil block di tile isi-ulang terdekat, lalu balik ke posisi farm",
+        Value = State.Refill,
+        Callback = function(on) State.Refill = on end,
+    })
+end)
+addNumber(Box.FarmCtl, {
+    Title = "Isi ulang saat stok <=",
+    Desc = "Mulai isi ulang kalau block di backpack tinggal segini",
+    Min = 1, Max = 200, Step = 1, Default = State.RefillAt,
+    Callback = function(v) State.RefillAt = math.floor(v) end,
+})
+addNumber(Box.FarmCtl, {
+    Title = "Berhenti ambil di stok",
+    Desc = "0 = ambil semua drop di tile isi-ulang",
+    Min = 0, Max = 200, Step = 10, Default = State.RefillTarget,
+    Callback = function(v) State.RefillTarget = math.floor(v) end,
+})
+safe(function()
+    Box.FarmCtl:Button({
+        Title = "Simpan posisi ini sebagai tile isi-ulang",
+        Desc = "Berdiri di tile tempat block tergeletak, lalu tekan. Bisa berkali-kali",
+        Callback = function()
+            local s = playerState()
+            if not s then return end
+            local x, y = startNode(s)
+            for _, t in ipairs(State.RefillTiles) do
+                if t.x == x and t.y == y then return end
+            end
+            State.RefillTiles[#State.RefillTiles + 1] = { x = x, y = y }
+            State.LastAction = ("Tile isi-ulang #%d disimpan (%d,%d)"):format(#State.RefillTiles, x, y)
+        end,
+    })
+    Box.FarmCtl:Button({
+        Title = "Hapus semua tile isi-ulang",
+        Callback = function()
+            State.RefillTiles = {}
+            State.LastAction = "Tile isi-ulang dihapus"
+        end,
+    })
+end)
 
 safe(function()
     Box.FarmCtl:Button({
