@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.27-fix46"
-Session.Build = "2026-12-13-dropmark-fix46"
+Session.Version = "v6.7.28-fix47"
+Session.Build = "2026-12-13-sweepdiag-fix47"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -4669,6 +4669,7 @@ local function followPath(path)
         releaseInput()
         if not ok then
             -- hindari jalur ini sementara (tangga cuma sebentar, supaya tidak memutar jauh ke tangga lain)
+            Move.LastFail = ("%s dari (%s,%s) ke (%s,%s)"):format(tostring(e.kind), tostring(e.fx), tostring(e.fy), tostring(e.x), tostring(e.y))
             BadEdge[e.key] = os.clock() + ((e.kind == "stair") and 5 or 20)
             return false
         end
@@ -8968,25 +8969,45 @@ local function routeDropSweep(rowY, xa, xb)
     Move.HomingLive = live
     Move.HomingRoute = nil
     autoBegin()
-    local ok = true
+    local ok, why = true, nil
     for _, tx in ipairs({ xa, xb }) do
-        if not live() then ok = false break end
+        if not live() then
+            ok = false
+            why = ("fitur tidak aktif / dihentikan (alive=%s running=%s worldSama=%s guard=%s dropBusy=%s traveling=%s inv=%d)"):format(
+                tostring(alive()), tostring(RouteDrop.Running), tostring(Refs.World == RouteDrop.World), tostring(Guard.Mode),
+                tostring(AutoDrop.Busy), tostring(Pabrik.Traveling), invCount(target))
+            break
+        end
         local s = playerState()
-        if not s or s.dead then ok = false break end
+        if not s or s.dead then ok = false why = "karakter tidak terbaca / mati" break end
         local sx, sy = startNode(s)
         if not (sx == tx and sy == standY) then
             local goal = { [standY * w.w + tx] = true }
             local path = astar(sx, sy, goal, tx, standY, 0.5, false)
                 or astar(sx, sy, goal, tx, standY, 1.2, false)
-            if not path then ok = false break end
-            if #path > 0 and not followPath(path) then ok = false break end
+            if not path and next(BadEdge) ~= nil then
+                -- jalur "buruk" sisa kegagalan lama (mis. dihentikan di tengah jalan) bisa memblokir satu-satunya rute
+                table.clear(BadEdge)
+                path = astar(sx, sy, goal, tx, standY, 0.5, false) or astar(sx, sy, goal, tx, standY, 1.2, false)
+                if path then routeDropLog("Jalur buruk lama dibersihkan, rute ditemukan.", true) end
+            end
+            if not path then
+                ok = false
+                why = ("A* tidak menemukan jalan dari (%d,%d) ke (%d,%d)"):format(sx, sy, tx, standY)
+                break
+            end
+            if #path > 0 and not followPath(path) then
+                ok = false
+                why = "jalan terputus di langkah: " .. tostring(Move.LastFail or "tidak diketahui")
+                break
+            end
         end
     end
     Move.Homing = false
     Move.HomingLive = nil
     releaseInput()
     autoEnd()
-    return ok
+    return ok, why
 end
 
 --------------------------- BLOK B ----------------------------------
@@ -9054,7 +9075,7 @@ local function routeDropStep()
     RouteDrop.Status = ("Sweep baris y %d: x %d → %d (%d drop)"):format(rowY, xa, xb, count)
     routeDropLog(("Sweep lurus baris pijakan y=%d dari x=%d ke x=%d, drop=%d"):format(rowY, xa, xb, count), true)
 
-    local ok = routeDropSweep(rowY, xa, xb)
+    local ok, sweepWhy = routeDropSweep(rowY, xa, xb)
     task.wait(0.25) -- tunggu balasan server untuk drop terakhir yang tersentuh
     RouteDrop.CollectedStops += 1
 
@@ -9077,7 +9098,7 @@ local function routeDropStep()
         end
     end
     if not ok then
-        routeDropLog("Sweep baris y=" .. rowY .. " gagal/terputus; baris dilewati sementara.", true)
+        routeDropLog("Sweep baris y=" .. rowY .. " gagal/terputus; baris dilewati sementara. Alasan: " .. tostring(sweepWhy or "tidak diketahui"), true)
     end
 end
 
