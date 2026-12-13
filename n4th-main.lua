@@ -4,10 +4,11 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix70"
-Session.Build = "2026-12-14-shortlog-fix70"
+Session.Version = "v6.7.42-fix71"
+Session.Build = "2026-12-14-fastcollect-fix71"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
+    "fix71: ambil drop (gems+seed) lebih cepat di mode Remote: tidak menunggu gems 0.6s/tile, dan drop diambil langsung setelah tiap block pecah",
     "fix70: Status diringkas jadi beberapa baris pendek; ditambah penghitung pukulan yang diduga ditolak server (akses lock)",
     "fix69: logika collect dikembalikan ke awal (gems ikut diambil lagi); penguncian posisi break (fix64) & info Status tetap",
     "fix68: Status menampilkan mode collect, jumlah drop di world, dan drop di dekat karakter (untuk melacak kenapa Collect 0)",
@@ -3333,7 +3334,8 @@ local function waitTileDrops(t, maxSec)
         for _, d in ipairs(list) do
             if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0
                 and (State.CollectMode == "Remote" and inTileWide(t, d.x, d.y) or inTile(t, d.x, d.y))
-                and (d.taking or canTry(d, now)) then
+                and (d.taking or canTry(d, now))
+                and not (d.id == 112 and State.CollectMode == "Remote" and not d.taking) then
                 busy = true
                 break
             end
@@ -3346,7 +3348,7 @@ end
 -- Mode Remote: paksa ambil semua drop yang masih tersisa di sekitar tile grid.
 -- Abaikan backoff, ambil langsung (berurutan), ulangi sampai habis / waktu habis.
 -- Kalau server tetap menolak (misal terlalu jauh), cadangan terakhir: sentuhan badan.
-local function forceTakeTiles(tiles, px, py, maxSec)
+local function forceTakeTiles(tiles, px, py, maxSec, quick)
     local t0 = os.clock()
     local rounds = 0
     while os.clock() - t0 < maxSec and alive() and State.Running do
@@ -3355,7 +3357,8 @@ local function forceTakeTiles(tiles, px, py, maxSec)
         local pending = {}
         for _, d in ipairs(list) do
             if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and not d.taking
-                and (d.armed ~= false or d.id == 112) then
+                and (d.armed ~= false or d.id == 112)
+                and not (quick and (d.failN or 0) >= 3) then
                 for _, t in ipairs(tiles) do
                     if inTileWide(t, d.x, d.y) then pending[#pending + 1] = d break end
                 end
@@ -3862,6 +3865,12 @@ local function farmLoop(runId)
                 end
                 -- drop diambil otomatis oleh collector cepat
                 if broke and State.AfterBreakMs > 0 then task.wait(State.AfterBreakMs / 1000) end
+                -- mode Remote: sapu cepat drop hasil break sekarang juga (gems + seed), tidak menunggu putaran berikutnya.
+                -- Langsung selesai kalau tidak ada drop; drop yang sudah >=3x ditolak dilewati supaya tidak menahan farm.
+                if broke and State.Running and alive() and not State.DropPause
+                    and State.CollectMode == "Remote" and (State.AutoCollect or State.Override) then
+                    pcall(forceTakeTiles, tiles, px, py, 0.3, true)
+                end
             end
         end
 
