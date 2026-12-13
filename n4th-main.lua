@@ -4,10 +4,11 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix69"
-Session.Build = "2026-12-14-collect-original-fix69"
+Session.Version = "v6.7.42-fix70"
+Session.Build = "2026-12-14-shortlog-fix70"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
+    "fix70: Status diringkas jadi beberapa baris pendek; ditambah penghitung pukulan yang diduga ditolak server (akses lock)",
     "fix69: logika collect dikembalikan ke awal (gems ikut diambil lagi); penguncian posisi break (fix64) & info Status tetap",
     "fix68: Status menampilkan mode collect, jumlah drop di world, dan drop di dekat karakter (untuk melacak kenapa Collect 0)",
     "fix67: Auto Farm (Remote) hanya mengambil drop block / seed; item lain (mis. tumpukan #432 x200 di tanah) tidak dicoba lagi",
@@ -2858,12 +2859,21 @@ local function tryBreak(x, y, includeBg, onlyId, onlyLayer)
         end
         if State.Visual then Anim.swing(x, y, "punch") end
         if tileAt(layer, x, y) ~= id then
+            if State.HitStreak then State.HitStreak[key] = nil end
             Drops.brokeAt[key] = os.clock()
             State.Broken += 1
             State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"
             return "broke"
         end
         State.LastAction = "Pukul " .. itemName(id) .. " (" .. x .. "," .. y .. ")"
+        -- pukul berkali-kali tapi tile tidak pecah = diduga ditolak server (mis. tidak punya akses lock)
+        State.HitStreak = State.HitStreak or {}
+        local hs = (State.HitStreak[key] or 0) + 1
+        State.HitStreak[key] = hs
+        if hs == math.max(12, (tonumber(hitsNeeded(id)) or 4) * 3) then
+            State.BreakRejected = (State.BreakRejected or 0) + 1
+            State.BreakRejectInfo = ("%s (%d,%d)"):format(tostring(itemName(id)), x, y)
+        end
         return "hit"
     end
 
@@ -3414,61 +3424,37 @@ local function updateStatus()
     if not UI.Status then return end
     local px, py = getPlayerTile()
     local sel = State.SelectedId
-    local txt = "Status   : " .. (State.Running and "JALAN" or "BERHENTI")
-        .. "\nBlock    : " .. (sel and (itemName(sel) .. " x" .. invCount(sel)) or "-")
-        .. "\nKarakter : " .. (px and ("(" .. px .. "," .. py .. ")") or "tidak di world")
-        .. "\nTile     : " .. offsetsText()
-        .. "\nPlace/Break/Collect : " .. State.Placed .. " / " .. State.Broken .. " / " .. State.Collected
-        .. (State.CollectFail > 0 and (" (ditolak " .. State.CollectFail .. ")") or "")
-        .. (State.Dropped > 0 and ("\nDrop seed: di-drop " .. State.Dropped) or "")
-        .. ("\nTile isi-ulang: " .. (function()
-            local l = {}
-            for _, t in ipairs(State.RefillTiles or {}) do l[#l + 1] = ("(%d,%d)"):format(t.x, t.y) end
-            return #l > 0 and table.concat(l, " ") or "belum ada"
-        end)() .. (State.RefillMsg and ("\n   > " .. State.RefillMsg) or ""))
-        .. (State.Running and ("\nMode: " .. tostring(farmMode()) .. " | tahap: " .. tostring(State.Stage or "-")
-            .. (State.DropPause and " | DIJEDA (DropPause)" or "")
-            .. "\nGrid: " .. tostring(State.GridDbg or "-")) or "")
-        .. (function()
-            local sel2 = State.SelectedId
-            local it = sel2 and ItemDB[sel2]
-            if not it then return "" end
-            return ("\nInfo block: kind=%s background=%s hits=%s lock=%s area=%s vend=%s display=%s"):format(
-                tostring(it.kind), tostring(it.background), tostring(it.hits), tostring(it.lock),
-                tostring(it.area), tostring(it.vend), tostring(it.display))
-                .. ((State.PlaceRejected or 0) > 0 and ("\nPlace DITOLAK server: " .. State.PlaceRejected .. "x, terakhir " .. tostring(State.PlaceRejectInfo)) or "")
-        end)()
-        .. (function()
-            local okd, res = pcall(function()
-                local list = Drops.list
-                local head = ("\nCollect: mode=%s | auto=%s | radius=%s | daftar drop=%s"):format(
-                    tostring(State.CollectMode), tostring(State.AutoCollect), tostring(State.CollectRadius),
-                    list and (#list .. " drop") or "TIDAK KETEMU")
-                local okS, st = false, nil
-                if Refs.State then okS, st = pcall(Refs.State) end
-                if list and okS and type(st) == "table" and type(st.x) == "number" then
-                    local cx, cy, n, near = st.x, st.y - 0.475, 0, {}
-                    for _, d in ipairs(list) do
-                        if type(d) == "table" and type(d.x) == "number" and type(d.y) == "number"
-                            and math.abs(d.x - cx) <= 4 and math.abs(d.y - cy) <= 4 then
-                            n += 1
-                            if #near < 4 then
-                                near[#near + 1] = ("%s x%s (%.1f,%.1f)%s"):format(tostring(itemName(d.id)), tostring(d.n),
-                                    d.x, d.y, d.armed == false and " [armed=false]" or "")
-                            end
-                        end
-                    end
-                    head = head .. (" | dekat karakter: %d"):format(n) .. (n > 0 and (" -> " .. table.concat(near, "; ")) or "")
-                end
-                return head
-            end)
-            return okd and res or ""
-        end)()
-        .. ((State.CollectFail or 0) > 0 and State.CollectFailInfo and ("\nCollect ditolak terakhir: " .. State.CollectFailInfo) or "")
-        .. (State.BreakPos and ("\nPosisi break: (" .. State.BreakPos.x .. "," .. State.BreakPos.y .. ")") or "\nPosisi break: belum ditandai (pakai posisi saat isi ulang mulai)")
-        .. ((not State.Running and State.StopReason) and ("\nBerhenti karena: " .. tostring(State.StopReason)) or "")
-        .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
-        .. "\nAksi     : " .. State.LastAction
+    local function cut(t, n) t = tostring(t or "") return #t > n and (t:sub(1, n - 1) .. "…") or t end
+    local refill = {}
+    for _, t in ipairs(State.RefillTiles or {}) do refill[#refill + 1] = ("(%d,%d)"):format(t.x, t.y) end
+    local rej = {}
+    if (State.CollectFail or 0) > 0 then rej[#rej + 1] = "C:" .. State.CollectFail end
+    if (State.BreakRejected or 0) > 0 then rej[#rej + 1] = "B:" .. State.BreakRejected end
+    if (State.PlaceRejected or 0) > 0 then rej[#rej + 1] = "P:" .. State.PlaceRejected end
+    local lines = {}
+    lines[#lines + 1] = ("%s | %s | %s x%s"):format(State.Running and "JALAN" or "BERHENTI",
+        px and ("(" .. px .. "," .. py .. ")") or "tidak di world", sel and itemName(sel) or "-", sel and invCount(sel) or "-")
+    lines[#lines + 1] = ("Tile %s | %s%s"):format(offsetsText(), tostring(farmMode()),
+        State.Running and (" | " .. tostring(State.Stage or "-") .. (State.DropPause and " | DIJEDA" or "")) or "")
+    lines[#lines + 1] = ("P/B/C: %d / %d / %d%s"):format(State.Placed, State.Broken, State.Collected,
+        #rej > 0 and ("  (ditolak " .. table.concat(rej, " ") .. ")") or "")
+    if State.Running and State.GridDbg then lines[#lines + 1] = "Grid: " .. cut(State.GridDbg, 90) end
+    lines[#lines + 1] = ("Break: %s | Isi ulang: %s%s"):format(
+        State.BreakPos and ("(" .. State.BreakPos.x .. "," .. State.BreakPos.y .. ")") or "belum ditandai",
+        State.Refill and cut(State.RefillStatus or "-", 40) or "mati",
+        #refill > 0 and (" " .. table.concat(refill, " ")) or "")
+    if (State.BreakRejected or 0) > 0 then
+        lines[#lines + 1] = "Pukul diduga ditolak (akses lock?): " .. cut(State.BreakRejectInfo, 40)
+    end
+    if (State.PlaceRejected or 0) > 0 then
+        lines[#lines + 1] = "Place ditolak: " .. cut(State.PlaceRejectInfo, 50)
+    end
+    if (State.CollectFail or 0) > 0 and State.CollectFailInfo then
+        lines[#lines + 1] = "Collect ditolak: " .. cut(State.CollectFailInfo, 50)
+    end
+    if not State.Running and State.StopReason then lines[#lines + 1] = "Berhenti: " .. cut(State.StopReason, 60) end
+    lines[#lines + 1] = "Aksi: " .. cut(State.LastAction, 50)
+    local txt = table.concat(lines, "\n")
     if txt == lastStatusText then return end
     lastStatusText = txt
     task.defer(function()
