@@ -4,10 +4,11 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix66"
-Session.Build = "2026-12-14-refillpile-fix66"
+Session.Version = "v6.7.42-fix67"
+Session.Build = "2026-12-14-blockseedonly-fix67"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
+    "fix67: Auto Farm (Remote) hanya mengambil drop block / seed; item lain (mis. tumpukan #432 x200 di tanah) tidak dicoba lagi",
     "fix66: tumpukan block di tile isi-ulang tidak lagi diambil remote oleh radius collect (sebelumnya ditolak server terus-menerus)",
     "fix65: cadangan sentuhan di mode Remote kini jalan (drop ditolak server tetap dijemput); Status menampilkan alasan collect ditolak",
     "fix64: posisi break yang ditandai dikunci persis (tile + koordinat x), grid dihitung dari titik itu, otomatis balik kalau bergeser",
@@ -3208,6 +3209,13 @@ local function isRefillPile(d)
     return false
 end
 
+-- Auto Farm biasa: hanya block / seed yang diambil. Fitur lain (Pabrik, Farmer, Clear, Bangun Lahan) tidak dibatasi.
+local function farmWants(d)
+    if State.Override or Farmer.Running or Clear.Running or Pabrik.Running or Build.Running then return true end
+    local it = ItemDB[d.id]
+    return it ~= nil and (it.kind == "seed" or isPlaceable(d.id))
+end
+
 function Drops.remoteTick(list, s)
     if Clear.Running and Clear.TargetId and not State.WorldBreakCollect then return end
     local offs = farmOffsets()
@@ -3237,7 +3245,7 @@ function Drops.remoteTick(list, s)
     for i = #list, 1, -1 do
         local d = list[i]
         -- Remote hanya untuk block / seed: gems (id 112) tidak diambil dari jauh
-        if d.id ~= 112 and canTry(d, now) and not isRefillPile(d) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
+        if d.id ~= 112 and canTry(d, now) and not isRefillPile(d) and farmWants(d) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
             local hit = radiusArea and math.abs(d.x - cx) <= R and math.abs(d.y - cy) <= R
             if not hit and farmArea and ptx then
                 for _, tile in ipairs(targets) do
@@ -3353,7 +3361,7 @@ local function forceTakeTiles(tiles, px, py, maxSec)
         local pending = {}
         for _, d in ipairs(list) do
             if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and not d.taking
-                and d.id ~= 112 and d.armed ~= false then
+                and d.id ~= 112 and d.armed ~= false and farmWants(d) then
                 for _, t in ipairs(tiles) do
                     if inTileWide(t, d.x, d.y) then pending[#pending + 1] = d break end
                 end
