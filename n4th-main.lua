@@ -26,7 +26,7 @@ end
 function Session.scanStep(budget, visited)
     if visited % 64 ~= 0 or os.clock() < budget.next then return end
     task.wait()
-    budget.next = os.clock() + 0.001
+    budget.next = os.clock() + (budget.slice or 0.001)
 end
 Session.InitStep = "layanan game"
 function Session.download(url)
@@ -5318,8 +5318,16 @@ local function scanTopRow()
     local w = Refs.World
     local W, H = w.w, w.h
     local now = os.clock()
-    local grid, budget = w.fg, { next = now + 0.001 }
-    for y = 0, H - 1 do
+    local grid, budget = w.fg, { next = now + 0.004, slice = 0.004 }
+    -- Mode sapu biasa: baris atas tidak pernah naik sendiri, jadi mulai dari baris terakhir
+    -- (scan penuh dari y=0 hanya tiap 8 detik). Ini yang bikin karakter diam di antara pukulan.
+    local y0 = 0
+    if not Clear.TargetId and Clear.TopRow >= 0 and now - (Clear.TopFull or 0) < 8 then
+        y0 = math.max(0, Clear.TopRow - 2)
+    else
+        Clear.TopFull = now
+    end
+    for y = y0, H - 1 do
         local frow, brow = w.fg[y], w.bg[y]
         for x = 0, W - 1 do
             local fid = frow and frow[x] or 0
@@ -5332,6 +5340,7 @@ local function scanTopRow()
             if not Clear.Running or not alive() or Refs.World ~= w or w.fg ~= grid then return nil end
         end
     end
+    Clear.TopFull = 0
     return nil
 end
 
@@ -5340,7 +5349,7 @@ local function countRemaining()
     if not w then return -1 end
     local W, H = w.w, w.h
     local n, scanned = 0, 0
-    local grid, budget = w.fg, { next = os.clock() + 0.001 }
+    local grid, budget = w.fg, { next = os.clock() + 0.004, slice = 0.004 }
     for y = 0, H - 1 do
         local frow, brow = w.fg[y], w.bg[y]
         for x = 0, W - 1 do
@@ -5384,7 +5393,7 @@ local function bandTargets(top, bottom, dir, filter)
     local W = w.w
     local list = {}
     local now = os.clock()
-    local grid, budget, visited = w.fg, { next = now + 0.001 }, 0
+    local grid, budget, visited = w.fg, { next = now + 0.004, slice = 0.004 }, 0
     for y = top, math.min(bottom, w.h - 1) do
         for x = 0, W - 1 do
             local idx = y * W + x
@@ -5852,6 +5861,185 @@ local function clearBandStep(w, s)
     return true
 end
 
+-- ===== SAPU LANCAR (mode Clear World biasa) =====
+-- Karakter terus berjalan sepanjang 2 baris (kiri->kanan / kanan->kiri) tanpa berhenti,
+-- sementara tugas pemecah PARALEL memukul semua tile yang masuk jangkauan.
+-- Tile lantai (baris pijakan) hanya dipecah setelah dilewati supaya jalan tidak bolong.
+-- Return true kalau ada kemajuan; false = serahkan ke logika lama (rintangan / lubang / dll).
+local function clearSweepBand(w, topRow, bottom, dir)
+    local s = playerState()
+    if not s or s.dead or not s.grounded then return false end
+    local W = w.w
+    local R = punchReach() - 0.35
+    local Rp = punchReach() - 0.08
+    local useBlock = scaffoldId() ~= nil
+    local sx, sy = startNode(s)
+    local list = bandTargets(topRow, bottom, dir, reachFilter(sy * W + sx, R, useBlock))
+    if not Clear.Running or not alive() or Refs.World ~= w then return true end
+    if #list == 0 then return false end
+    local includeBg = (Clear.IncludeBg and true) or (Clear.TargetLayer == "bg")
+    local batchN = math.clamp(math.floor(Clear.Batch or 15), 1, 40)
+    local active, progress = true, false
+    local fails = {}
+
+    -- pemecah paralel
+    task.spawn(function()
+        while active and Clear.Running and alive() and Refs.World == w do
+            local cur = playerState()
+            local picked = 0
+            if cur and not cur.dead then
+                local footRow = floor(cur.y + 0.01)
+                local now = os.clock()
+                for _, t in ipairs(list) do
+                    if picked >= batchN then break end
+                    if not skipped(Clear.Skip, t.idx, now) and clearLayerAt(t.x, t.y)
+                        and stateReaches(cur, t.x, t.y, Rp) then
+                        local ok = true
+                        if t.y == footRow then
+                            -- lantai: hanya yang sudah ditinggal di belakang
+                            ok = (t.x + 0.5 - cur.x) * dir < -0.65
+                        end
+                        if ok then
+                            picked += 1
+                            local r = tryBreak(t.x, t.y, includeBg, nil, Clear.TargetLayer)
+                            if r == "broke" then
+                                progress = true
+                                fails[t.idx] = 0
+                                Clear.Broken += 1
+                                BreakTimes[t.idx] = (BreakTimes[t.idx] or 0) + 1
+                                if BreakTimes[t.idx] > 40 then skipTile(Clear.Skip, t.idx, 120) end
+                            else
+                                fails[t.idx] = (fails[t.idx] or 0) + 1
+                                if fails[t.idx] > 60 then
+                                    fails[t.idx] = 0
+                                    skipTile(Clear.Skip, t.idx, 60)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if picked > 0 then
+                Clear.Status = ("Sapu: pukul %d tile sambil jalan"):format(picked)
+                task.wait(math.max(Clear.HitMs or 100, 30) / 1000)
+            else
+                task.wait()
+            end
+        end
+    end)
+
+    local function remaining()
+        local out, now = {}, os.clock()
+        for _, t in ipairs(list) do
+            if not skipped(Clear.Skip, t.idx, now) and clearLayerAt(t.x, t.y) then out[#out + 1] = t end
+        end
+        return out
+    end
+
+    local rem, frameN, lastUi = list, 0, 0
+    local holdSince, revisit, endSince = nil, 0, nil
+    local result = false
+    while Clear.Running and alive() and Refs.World == w do
+        task.wait()
+        frameN += 1
+        local cur = playerState()
+        if not cur or cur.dead or not cur.grounded then break end
+        if frameN % 3 == 1 then rem = remaining() end
+        if os.clock() - lastUi > 0.5 then
+            lastUi = os.clock()
+            updateClearStatus()
+        end
+        if #rem == 0 then
+            result = true
+            break
+        end
+        local px = cur.x
+        local footRow = floor(cur.y + 0.01)
+        local lag, behindFar, aheadN = false, nil, 0
+        for _, t in ipairs(rem) do
+            local d = (t.x + 0.5 - px) * dir
+            if d > 0.65 then
+                aheadN += 1
+            elseif d < -(Rp + 0.3) and not stateReaches(cur, t.x, t.y, Rp) then
+                if not behindFar then behindFar = t end
+            elseif d < -(Rp - 1.0) then
+                lag = true
+            end
+        end
+        if behindFar then
+            -- ada tile tertinggal di luar jangkauan: kembali ke sana (sekali jalan), bukan sambil sapu
+            revisit += 1
+            AutoInput.left, AutoInput.right = false, false
+            if revisit > 3 then
+                skipTile(Clear.Skip, behindFar.idx, 30)
+            else
+                local bx, by = startNode(cur)
+                travelGroup(bx, by, { behindFar }, R, useBlock, Clear.Skip, ClearFail)
+                releaseInput()
+                result = true
+            end
+            break
+        end
+        if aheadN == 0 then
+            -- sudah di ujung: biarkan pemecah menghabiskan sisa di sekitar
+            AutoInput.left, AutoInput.right = false, false
+            endSince = endSince or os.clock()
+            if os.clock() - endSince > 2.5 then
+                for _, t in ipairs(rem) do skipTile(Clear.Skip, t.idx, 20) end
+                break
+            end
+        else
+            endSince = nil
+            if lag then
+                -- pemecah belum menyusul: tahan sebentar (hanya kalau perlu)
+                AutoInput.left, AutoInput.right = false, false
+                holdSince = holdSince or os.clock()
+                if os.clock() - holdSince > 2.5 then
+                    holdSince = nil
+                    for _, t in ipairs(rem) do
+                        if (t.x + 0.5 - px) * dir < -(Rp - 1.0) then skipTile(Clear.Skip, t.idx, 15) end
+                    end
+                end
+            else
+                holdSince = nil
+                -- jalan lurus bila jalan di depan rata & aman; kalau tidak, serahkan ke logika lama
+                local safe = true
+                local c0 = floor(px)
+                for k = 1, 2 do
+                    local c = c0 + dir * k
+                    if c < 0 or c >= W then safe = false break end
+                    if not (solidAt(c, footRow) or platformAt(c, footRow))
+                        or solidAt(c, footRow - 1) or solidAt(c, footRow - 2)
+                        or hazardAt(c, footRow) or hazardAt(c, footRow - 1) then
+                        safe = false
+                        break
+                    end
+                end
+                if not safe then
+                    releaseInput()
+                    break
+                end
+                steerX(cur, px + dir * 2, 0.1)
+                progress = true
+            end
+        end
+    end
+    active = false
+    releaseInput()
+    task.wait() -- beri kesempatan tugas pemecah keluar
+    if result and #remaining() == 0 and Clear.Running then
+        -- band selesai: ambil drop di baris ini
+        if Clear.Collect then
+            local band0 = topRow - 1
+            Move.fetchDrops(function() return Clear.Running end, 5, function(d)
+                return d.y >= band0 and d.y < bottom + 2
+            end, 8)
+            releaseInput()
+        end
+    end
+    return progress or result
+end
+
 local function clearLoop()
     local idle, lastUi, lastCount = 0, 0, -10
     while Clear.Running and alive() do
@@ -5861,7 +6049,7 @@ local function clearLoop()
             return
         end
         local now = os.clock()
-        if now - lastCount > 3 then
+        if now - lastCount > (Clear.TargetId and 3 or 6) then
             lastCount = now
             Clear.Remaining = countRemaining()
             if not Clear.Running or not alive() then break end
@@ -5938,6 +6126,15 @@ local function clearLoop()
         Clear.TopRow = topRow
         local bottom = topRow + 1 -- 2 baris dibersihkan dulu sebelum turun
         local dir = bandDir(topRow, s)
+
+        -- 0) Sapu lancar: jalan terus + pecah paralel. false = ada rintangan, pakai logika lama di bawah.
+        if Clear.Smooth ~= false then
+            if clearSweepBand(w, topRow, bottom, dir) then
+                idle = 0
+                continue
+            end
+            if not Clear.Running or not alive() then break end
+        end
 
         -- 1) Pecahkan yang terjangkau
         local list = clearInReach(s, bottom, dir)
