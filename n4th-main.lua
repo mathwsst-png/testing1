@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.41-fix60"
-Session.Build = "2026-12-13-farmdiag-fix60"
+Session.Version = "v6.7.42-fix61"
+Session.Build = "2026-12-13-placediag-fix61"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -2751,6 +2751,15 @@ local function tryPlace(x, y)
     PlacedAt[key] = os.clock()
     State.Placed += 1
     State.LastAction = "Place " .. itemName(sel) .. " (" .. x .. "," .. y .. ")"
+    -- cek apakah server benar-benar menaruh block (kalau tile tetap kosong dan belum sempat dipukul = ditolak)
+    task.delay(0.8, function()
+        if not State.Running then return end
+        local cur = tileAt(layer, x, y)
+        if cur ~= sel and not HitCount[key] then
+            State.PlaceRejected = (State.PlaceRejected or 0) + 1
+            State.PlaceRejectInfo = ("(%d,%d) layer=%s isi tile=%s"):format(x, y, layer, tostring(cur))
+        end
+    end)
     return "place"
 end
 
@@ -3406,6 +3415,15 @@ local function updateStatus()
         .. (State.Running and ("\nMode: " .. tostring(farmMode()) .. " | tahap: " .. tostring(State.Stage or "-")
             .. (State.DropPause and " | DIJEDA (DropPause)" or "")
             .. "\nGrid: " .. tostring(State.GridDbg or "-")) or "")
+        .. (function()
+            local sel2 = State.SelectedId
+            local it = sel2 and ItemDB[sel2]
+            if not it then return "" end
+            return ("\nInfo block: kind=%s background=%s hits=%s lock=%s area=%s vend=%s display=%s"):format(
+                tostring(it.kind), tostring(it.background), tostring(it.hits), tostring(it.lock),
+                tostring(it.area), tostring(it.vend), tostring(it.display))
+                .. ((State.PlaceRejected or 0) > 0 and ("\nPlace DITOLAK server: " .. State.PlaceRejected .. "x, terakhir " .. tostring(State.PlaceRejectInfo)) or "")
+        end)()
         .. (State.BreakPos and ("\nPosisi break: (" .. State.BreakPos.x .. "," .. State.BreakPos.y .. ")") or "\nPosisi break: belum ditandai (pakai posisi saat isi ulang mulai)")
         .. ((not State.Running and State.StopReason) and ("\nBerhenti karena: " .. tostring(State.StopReason)) or "")
         .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
