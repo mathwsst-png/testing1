@@ -3092,6 +3092,7 @@ local function takeDrop(d)
     local worldTake = Refs.World and rawget(Refs.World, "takeDrop")
     if type(worldTake) ~= "function" and not TakeDropRemote then return false end
     if d.taking or d.pending or d.display or (d.n or 0) <= 0 then return false end
+    if d.id == 112 then return false end -- gems tidak pernah di-collect (fokus block / seed)
     -- drop yang kamu buang sendiri belum boleh dipungut lagi (aturan game), kecuali gems
     if d.armed == false and d.id ~= 112 then return false end
     local now = os.clock()
@@ -3174,7 +3175,8 @@ local nextDropScan = 0
 
 local function canTry(d, now)
     if type(d) ~= "table" or d.taking or (d.n or 0) <= 0 or type(d.x) ~= "number" then return false end
-    if d.armed == false and d.id ~= 112 then return false end
+    if d.id == 112 then return false end -- gems diabaikan: tidak diambil, tidak dikejar, tidak ditunggu
+    if d.armed == false then return false end
     for _, zone in ipairs(AutoDrop.Zones) do
         if zone.world == (Refs.World and rawget(Refs.World, "name")) and zone.id == d.id
             and math.abs(d.x - zone.x) <= 2.5 and math.abs(d.y - zone.y) <= 2.5 then return false end
@@ -3215,7 +3217,8 @@ function Drops.remoteTick(list, s)
     if z and z.world ~= (Refs.World and rawget(Refs.World, "name")) then z = nil end
     for i = #list, 1, -1 do
         local d = list[i]
-        if canTry(d, now) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
+        -- Remote hanya untuk block / seed: gems (id 112) tidak diambil dari jauh
+        if d.id ~= 112 and canTry(d, now) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
             local hit = radiusArea and math.abs(d.x - cx) <= R and math.abs(d.y - cy) <= R
             if not hit and farmArea and ptx then
                 for _, tile in ipairs(targets) do
@@ -3331,7 +3334,7 @@ local function forceTakeTiles(tiles, px, py, maxSec)
         local pending = {}
         for _, d in ipairs(list) do
             if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and not d.taking
-                and (d.armed ~= false or d.id == 112) then
+                and d.id ~= 112 and d.armed ~= false then
                 for _, t in ipairs(tiles) do
                     if inTileWide(t, d.x, d.y) then pending[#pending + 1] = d break end
                 end
@@ -3365,7 +3368,7 @@ local function waitNearDrops(maxSec)
         local busy = false
         for _, d in ipairs(list) do
             -- sama dengan aturan game: < 0.6 tile mendatar & setinggi badan (kaki s.y, kepala s.y - 0.95)
-            if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and d.armed ~= false
+            if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and d.armed ~= false and d.id ~= 112
                 and math.abs(d.x - s.x) < 0.6 and d.y + 0.3 > s.y - 0.95 and d.y - 0.3 < s.y then
                 local room = true
                 if d.id ~= 112 and Refs.Inv then -- inventori penuh: tidak akan terpungut
@@ -5169,7 +5172,7 @@ end
 -- Drop yang sudah jatuh ke bawah tile grid (di luar jangkauan sentuhan badan): datangi, lalu balik ke posisi kerja.
 function Drops.fetchFallen(tiles, px, py, runId)
     local function fell(d)
-        if type(d) ~= "table" or type(d.x) ~= "number" or (d.armed == false and d.id ~= 112) then return false end
+        if type(d) ~= "table" or type(d.x) ~= "number" or d.id == 112 or d.armed == false then return false end
         for _, t in ipairs(tiles) do
             if inTileWide(t, d.x, d.y) then return true end
         end
