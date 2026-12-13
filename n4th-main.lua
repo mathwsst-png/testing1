@@ -4,10 +4,12 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix67"
-Session.Build = "2026-12-14-blockseedonly-fix67"
+Session.Version = "v6.7.42-fix69"
+Session.Build = "2026-12-14-collect-original-fix69"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
+    "fix69: logika collect dikembalikan ke awal (gems ikut diambil lagi); penguncian posisi break (fix64) & info Status tetap",
+    "fix68: Status menampilkan mode collect, jumlah drop di world, dan drop di dekat karakter (untuk melacak kenapa Collect 0)",
     "fix67: Auto Farm (Remote) hanya mengambil drop block / seed; item lain (mis. tumpukan #432 x200 di tanah) tidak dicoba lagi",
     "fix66: tumpukan block di tile isi-ulang tidak lagi diambil remote oleh radius collect (sebelumnya ditolak server terus-menerus)",
     "fix65: cadangan sentuhan di mode Remote kini jalan (drop ditolak server tetap dijemput); Status menampilkan alasan collect ditolak",
@@ -3100,7 +3102,6 @@ local function takeDrop(d)
     local worldTake = Refs.World and rawget(Refs.World, "takeDrop")
     if type(worldTake) ~= "function" and not TakeDropRemote then return false end
     if d.taking or d.pending or d.display or (d.n or 0) <= 0 then return false end
-    if d.id == 112 then return false end -- gems tidak pernah di-collect (fokus block / seed)
     -- drop yang kamu buang sendiri belum boleh dipungut lagi (aturan game), kecuali gems
     if d.armed == false and d.id ~= 112 then return false end
     local now = os.clock()
@@ -3186,8 +3187,7 @@ local nextDropScan = 0
 
 local function canTry(d, now)
     if type(d) ~= "table" or d.taking or (d.n or 0) <= 0 or type(d.x) ~= "number" then return false end
-    if d.id == 112 then return false end -- gems diabaikan: tidak diambil, tidak dikejar, tidak ditunggu
-    if d.armed == false then return false end
+    if d.armed == false and d.id ~= 112 then return false end
     for _, zone in ipairs(AutoDrop.Zones) do
         if zone.world == (Refs.World and rawget(Refs.World, "name")) and zone.id == d.id
             and math.abs(d.x - zone.x) <= 2.5 and math.abs(d.y - zone.y) <= 2.5 then return false end
@@ -3200,22 +3200,6 @@ end
 -- menyentuhnya (fisika game, seperti main manual). Di sini cuma cari daftar drop & hitung
 -- drop yang terambil di dekat badan (untuk status).
 -- Mode Remote (cara lama): drop di tile grid / di sekitar karakter diambil lewat fungsi ambil-drop game
--- Tumpukan block di tile isi-ulang adalah stok: hanya diambil oleh rutinitas isi-ulang, bukan radius collect
-local function isRefillPile(d)
-    if not State.Refill or type(State.RefillTiles) ~= "table" then return false end
-    for _, t in ipairs(State.RefillTiles) do
-        if math.abs(d.x - (t.x + 0.5)) <= 1.3 and math.abs(d.y - (t.y + 0.5)) <= 1.3 then return true end
-    end
-    return false
-end
-
--- Auto Farm biasa: hanya block / seed yang diambil. Fitur lain (Pabrik, Farmer, Clear, Bangun Lahan) tidak dibatasi.
-local function farmWants(d)
-    if State.Override or Farmer.Running or Clear.Running or Pabrik.Running or Build.Running then return true end
-    local it = ItemDB[d.id]
-    return it ~= nil and (it.kind == "seed" or isPlaceable(d.id))
-end
-
 function Drops.remoteTick(list, s)
     if Clear.Running and Clear.TargetId and not State.WorldBreakCollect then return end
     local offs = farmOffsets()
@@ -3245,7 +3229,7 @@ function Drops.remoteTick(list, s)
     for i = #list, 1, -1 do
         local d = list[i]
         -- Remote hanya untuk block / seed: gems (id 112) tidak diambil dari jauh
-        if d.id ~= 112 and canTry(d, now) and not isRefillPile(d) and farmWants(d) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
+        if d.id ~= 112 and canTry(d, now) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
             local hit = radiusArea and math.abs(d.x - cx) <= R and math.abs(d.y - cy) <= R
             if not hit and farmArea and ptx then
                 for _, tile in ipairs(targets) do
@@ -3361,7 +3345,7 @@ local function forceTakeTiles(tiles, px, py, maxSec)
         local pending = {}
         for _, d in ipairs(list) do
             if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and not d.taking
-                and d.id ~= 112 and d.armed ~= false and farmWants(d) then
+                and (d.armed ~= false or d.id == 112) then
                 for _, t in ipairs(tiles) do
                     if inTileWide(t, d.x, d.y) then pending[#pending + 1] = d break end
                 end
@@ -3370,9 +3354,6 @@ local function forceTakeTiles(tiles, px, py, maxSec)
         if #pending == 0 then return end
         rounds += 1
         if rounds > 3 and Drops.touchAll then -- remote ditolak terus: pakai sentuhan
-            -- backoff drop yang ditolak harus dibuang dulu, kalau tidak canTry() menolak semua drop
-            -- dan sentuhan tidak berbuat apa-apa (drop tertinggal di tanah)
-            for _, d in ipairs(pending) do DropFailUntil[d.uid] = nil end
             pcall(Drops.touchAll, tiles, px, py)
             return
         end
@@ -3398,7 +3379,7 @@ local function waitNearDrops(maxSec)
         local busy = false
         for _, d in ipairs(list) do
             -- sama dengan aturan game: < 0.6 tile mendatar & setinggi badan (kaki s.y, kepala s.y - 0.95)
-            if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and d.armed ~= false and d.id ~= 112
+            if type(d) == "table" and type(d.x) == "number" and (d.n or 0) > 0 and d.armed ~= false
                 and math.abs(d.x - s.x) < 0.6 and d.y + 0.3 > s.y - 0.95 and d.y - 0.3 < s.y then
                 local room = true
                 if d.id ~= 112 and Refs.Inv then -- inventori penuh: tidak akan terpungut
@@ -3456,6 +3437,32 @@ local function updateStatus()
                 tostring(it.kind), tostring(it.background), tostring(it.hits), tostring(it.lock),
                 tostring(it.area), tostring(it.vend), tostring(it.display))
                 .. ((State.PlaceRejected or 0) > 0 and ("\nPlace DITOLAK server: " .. State.PlaceRejected .. "x, terakhir " .. tostring(State.PlaceRejectInfo)) or "")
+        end)()
+        .. (function()
+            local okd, res = pcall(function()
+                local list = Drops.list
+                local head = ("\nCollect: mode=%s | auto=%s | radius=%s | daftar drop=%s"):format(
+                    tostring(State.CollectMode), tostring(State.AutoCollect), tostring(State.CollectRadius),
+                    list and (#list .. " drop") or "TIDAK KETEMU")
+                local okS, st = false, nil
+                if Refs.State then okS, st = pcall(Refs.State) end
+                if list and okS and type(st) == "table" and type(st.x) == "number" then
+                    local cx, cy, n, near = st.x, st.y - 0.475, 0, {}
+                    for _, d in ipairs(list) do
+                        if type(d) == "table" and type(d.x) == "number" and type(d.y) == "number"
+                            and math.abs(d.x - cx) <= 4 and math.abs(d.y - cy) <= 4 then
+                            n += 1
+                            if #near < 4 then
+                                near[#near + 1] = ("%s x%s (%.1f,%.1f)%s"):format(tostring(itemName(d.id)), tostring(d.n),
+                                    d.x, d.y, d.armed == false and " [armed=false]" or "")
+                            end
+                        end
+                    end
+                    head = head .. (" | dekat karakter: %d"):format(n) .. (n > 0 and (" -> " .. table.concat(near, "; ")) or "")
+                end
+                return head
+            end)
+            return okd and res or ""
         end)()
         .. ((State.CollectFail or 0) > 0 and State.CollectFailInfo and ("\nCollect ditolak terakhir: " .. State.CollectFailInfo) or "")
         .. (State.BreakPos and ("\nPosisi break: (" .. State.BreakPos.x .. "," .. State.BreakPos.y .. ")") or "\nPosisi break: belum ditandai (pakai posisi saat isi ulang mulai)")
@@ -5226,7 +5233,7 @@ end
 -- Drop yang sudah jatuh ke bawah tile grid (di luar jangkauan sentuhan badan): datangi, lalu balik ke posisi kerja.
 function Drops.fetchFallen(tiles, px, py, runId)
     local function fell(d)
-        if type(d) ~= "table" or type(d.x) ~= "number" or d.id == 112 or d.armed == false then return false end
+        if type(d) ~= "table" or type(d.x) ~= "number" or (d.armed == false and d.id ~= 112) then return false end
         for _, t in ipairs(tiles) do
             if inTileWide(t, d.x, d.y) then return true end
         end
