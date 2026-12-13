@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.40-fix59"
-Session.Build = "2026-12-13-refillanymode-fix59"
+Session.Version = "v6.7.41-fix60"
+Session.Build = "2026-12-13-farmdiag-fix60"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3403,6 +3403,9 @@ local function updateStatus()
             for _, t in ipairs(State.RefillTiles or {}) do l[#l + 1] = ("(%d,%d)"):format(t.x, t.y) end
             return #l > 0 and table.concat(l, " ") or "belum ada"
         end)() .. (State.RefillMsg and ("\n   > " .. State.RefillMsg) or ""))
+        .. (State.Running and ("\nMode: " .. tostring(farmMode()) .. " | tahap: " .. tostring(State.Stage or "-")
+            .. (State.DropPause and " | DIJEDA (DropPause)" or "")
+            .. "\nGrid: " .. tostring(State.GridDbg or "-")) or "")
         .. (State.BreakPos and ("\nPosisi break: (" .. State.BreakPos.x .. "," .. State.BreakPos.y .. ")") or "\nPosisi break: belum ditandai (pakai posisi saat isi ulang mulai)")
         .. ((not State.Running and State.StopReason) and ("\nBerhenti karena: " .. tostring(State.StopReason)) or "")
         .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
@@ -3689,6 +3692,20 @@ local function farmLoop(runId)
 
         local acted, outOfBlock = false, false
 
+        -- diagnosa: isi tiap tile grid + tahap loop (tampil di Status)
+        do
+            local gl = {}
+            for _, t in ipairs(tiles) do
+                local fg = tileAt("fg", t.x, t.y)
+                local bg = tileAt("bg", t.x, t.y)
+                gl[#gl + 1] = ("(%d,%d)=%s"):format(t.x, t.y,
+                    fg == nil and "BELUM RENDER" or (fg ~= 0 and ("block " .. tostring(itemName(fg)))
+                    or ((bg and bg ~= 0) and ("kosong+bg " .. tostring(itemName(bg))) or "kosong")))
+            end
+            State.GridDbg = table.concat(gl, " ")
+            State.Stage = "ambil drop"
+        end
+
         -- 0) Ambil drop di semua tile grid dengan sentuhan badan (sekali sapu), lalu balik ke posisi
         if (State.AutoCollect or State.Override) and not State.DropPause then
             Drops.waitSpawn(tiles) -- drop pecahan barusan datang dari server: tunggu muncul dulu
@@ -3702,6 +3719,7 @@ local function farmLoop(runId)
         end
 
         -- 1) Place semua tile kosong
+        State.Stage = doPlace and "place" or "(place dilewati: mode " .. tostring(farmMode()) .. ")"
         if doPlace then
             for _, t in ipairs(tiles) do
                 if not State.Running or State.DropPause then break end
@@ -3720,6 +3738,7 @@ local function farmLoop(runId)
         --    Server hanya terima 1 pukulan tiap ~0.22 detik (tangan biasa), jadi multi target
         --    = beberapa tile dipukul BERGANTIAN (sama seperti 2 jari). Semua tile benar-benar pecah.
         --    Pakai Rayman's Fist: 2-3 tile segaris dipukul sekali jalan (seperti Rayman asli).
+        State.Stage = doBreak and "break" or "(break dilewati: mode " .. tostring(farmMode()) .. ")"
         if doBreak then
             local K = math.clamp(math.floor(State.MultiTarget or 1), 1, 5)
             local nextI, active = 1, {}
