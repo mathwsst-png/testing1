@@ -3700,7 +3700,27 @@ local function farmLoop(runId)
         local doPlace = farmMode() ~= "Break saja"
         local doBreak = farmMode() ~= "Place saja"
 
+        -- Posisi break yang ditandai = jangkar tetap: kalau karakter bergeser, balik persis ke titik itu,
+        -- dan grid tile SELALU dihitung dari tile tertanda (bukan dari posisi karakter saat ini).
+        local bp = (not State.Override and type(State.BreakPos) == "table" and State.BreakPos.gx) and State.BreakPos or nil
+        if bp and State.breakHome then
+            local okHome = State.breakHome(function() return State.Running and alive() and State.RunId == runId end)
+            if not (State.Running and alive() and State.RunId == runId) then return end
+            if State.DropPause then continue end
+            if not okHome then
+                State.HomeFail = (State.HomeFail or 0) + 1
+                State.LastAction = ("Belum di posisi break (%d,%d), mencoba balik (%d)"):format(bp.x, bp.y, State.HomeFail)
+                if State.HomeFail >= 6 then
+                    stopFarm(("Gagal balik ke posisi break (%d,%d)"):format(bp.x, bp.y))
+                    return
+                end
+                task.wait(0.5)
+                continue
+            end
+            State.HomeFail = 0
+        end
         local px, py = getPlayerTile()
+        if bp then px, py = bp.gx, bp.gy end
         if not px then
             stopFarm("Karakter tidak ditemukan (keluar world?)")
             return
@@ -3737,6 +3757,9 @@ local function farmLoop(runId)
                 Drops.touchAll(tiles, px, py)
                 if not State.DropPause then Drops.fetchFallen(tiles, px, py, runId) end
             end
+        end
+        if bp and State.breakHome and State.Running and not State.DropPause then
+            State.breakHome(function() return State.Running and alive() and State.RunId == runId end)
         end
 
         -- 1) Place semua tile kosong
@@ -9542,6 +9565,41 @@ task.spawn(function()
     end
 end)
 
+-- Kembalikan karakter ke posisi break yang ditandai (tile sama + koordinat x persis). true = sudah di sana.
+function State.breakHome(live)
+    local bp = State.BreakPos
+    if State.Override or type(bp) ~= "table" or type(bp.x) ~= "number" then return true end
+    local s = playerState()
+    if not s or s.dead then return false end
+    local ax, ay = startNode(s)
+    if ax ~= bp.x or ay ~= bp.y or not s.grounded then
+        if not OrigIsDown then pcall(Session.bindIsDown) end
+        if not walkTo(bp.x, bp.y, 30, live) then return false end
+    end
+    -- sesuaikan x sampai sama persis dengan titik yang ditandai (selama masih di tile yang sama)
+    if type(bp.fx) == "number" then
+        local c0 = playerState()
+        if c0 and not c0.dead and abs(c0.x - bp.fx) > 0.06 and abs(c0.x - bp.fx) < 1.2 then
+            local was = AutoInput.active
+            AutoInput.active = true
+            local t0 = os.clock()
+            while alive() and os.clock() - t0 < 1.5 and (not live or live()) do
+                task.wait()
+                local c = playerState()
+                if not c or c.dead then break end
+                if abs(c.x - bp.fx) <= 0.06 and abs(c.vx or 0) < 0.6 then break end
+                steerX(c, bp.fx, 0.04)
+            end
+            AutoInput.left, AutoInput.right = false, false
+            AutoInput.active = was
+        end
+    end
+    local cf = playerState()
+    if not cf or cf.dead then return false end
+    local fx, fy = startNode(cf)
+    return fx == bp.x and fy == bp.y
+end
+
 -- Auto Farm: stok block tinggal sedikit -> jeda place/break, jalan ke tile isi-ulang terdekat
 -- (block tergeletak sebagai drop), pungut, lalu balik ke posisi farm dan lanjut.
 function State.refillCore()
@@ -9630,6 +9688,7 @@ function State.refillCore()
             State.RefillStatus = ("GAGAL balik ke (%d,%d), karakter di (%d,%d)"):format(hx, hy, cx, cy)
             stopFarm(("Gagal balik ke posisi break (%d,%d) setelah isi ulang; karakter di (%d,%d)"):format(hx, hy, cx, cy))
         elseif back then
+            if State.breakHome then pcall(State.breakHome, live) end
             State.RefillStatus = "selesai, lanjut place/break"
             State.LastAction = "Lanjut Auto Farm"
         end
@@ -11778,7 +11837,12 @@ safe(function()
                 if type(x) ~= "number" then
                     msg = "Posisi break TIDAK disimpan: posisi karakter tidak terbaca"
                 else
-                    State.BreakPos = { x = x, y = y }
+                    -- x,y = tile untuk jalan; gx,gy = tile yang dipakai grid farm (sama dengan saat memilih tile);
+                    -- fx,fy = koordinat persis karakter (supaya balik ke titik yang sama, tidak bergeser)
+                    local gx, gy
+                    if Session.getPlayerTile then gx, gy = Session.getPlayerTile() end
+                    State.BreakPos = { x = x, y = y, gx = gx or x, gy = gy or y,
+                        fx = s and s.x or nil, fy = s and s.y or nil }
                     msg = ("Posisi break DISIMPAN (%d,%d)"):format(x, y)
                 end
                 State.RefillMsg = msg
