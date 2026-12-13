@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.38-fix57"
-Session.Build = "2026-12-13-breakpos-fix57"
+Session.Version = "v6.7.39-fix58"
+Session.Build = "2026-12-13-spikediag-fix58"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -5603,7 +5603,7 @@ local function updateClearStatus()
         .. "\nSisa     : " .. (Clear.Remaining >= 0 and tostring(Clear.Remaining) or "-")
         .. "  | dilewati: " .. skippedCount(Clear.Skip)
         .. (Clear.TargetId and ("\nTarget   : " .. itemName(Clear.TargetId) .. (Clear.TargetLayer == "bg" and " (background)" or "")) or "")
-        .. "\nPijakan  : " .. blockText(Clear.UseBlock and not Clear.TargetId, Clear.ScaffoldId) .. "  | dipasang: " .. Move.Placed
+        .. "\nPijakan  : " .. blockText(Clear.UseBlock and (not Clear.TargetId or Clear.SpikeMode), Clear.ScaffoldId) .. "  | dipasang: " .. Move.Placed
         .. ("\nAlasan skip: izin=%d jurang=%d tanpa-jalan=%d batas-A*=%d gagal-jalan=%d"):format(
             Clear.Why.izin, Clear.Why.jurang, Clear.Why.nopath, Clear.Why.batas, Clear.Why.gagal)
         .. "\nA*       : " .. Clear.Dbg
@@ -5758,7 +5758,14 @@ local function clearBandStep(w, s)
     -- berdiri di platform DI ATAS pita (baris Y-2); cadangan: di platform pita itu sendiri (baris Y)
     for _, standRow in ipairs({ standRow }) do
         if standRow >= 0 and standRow < H then
-            for _, cxm in ipairs({ mid, mid - dir, mid + dir, mid - 2 * dir }) do
+            local cands = { mid, mid - dir, mid + dir, mid - 2 * dir, mid + 2 * dir }
+            if Clear.SpikeMode then -- spike: coba juga tiap kolom di sekitar kelompok
+                for cx2 = minx - 2, maxx + 2 do cands[#cands + 1] = cx2 end
+            end
+            local tried, seen = {}, {}
+            for _, cxm in ipairs(cands) do
+                if not seen[cxm] and cxm >= 0 and cxm < W then
+                seen[cxm] = true
                 local fake = { x = cxm + 0.5, y = standRow + 0.975 }
                 local n = 0
                 for _, t in ipairs(group) do
@@ -5767,6 +5774,12 @@ local function clearBandStep(w, s)
                 if n > 0 and not (sx == cxm and sy == standRow) then
                     local goal = { [standRow * W + cxm] = true }
                     local path = astar(sx, sy, goal, cxm, standRow, 0.5, Clear.SpikeMode and scaffoldId() ~= nil or false)
+                    if not (path and #path > 0) and #tried < 6 then
+                        local why = (fgIdAt(cxm, standRow) ~= 0) and "terisi block"
+                            or (Clear.SpikeMode and scaffoldId() == nil) and "pijakan tidak aktif/stok 0"
+                            or "A* tak ketemu"
+                        tried[#tried + 1] = ("x%d:%s"):format(cxm, why)
+                    end
                     if path and #path > 0 then
                         Clear.Dbg = ("pita y=%d arah=%d: berdiri (%d,%d) kena=%d"):format(Y, dir, cxm, standRow, n)
                         Clear.Status = ("Ke (%d,%d) untuk pecah %d tile"):format(cxm, standRow, n)
@@ -5775,7 +5788,9 @@ local function clearBandStep(w, s)
                         return true
                     end
                 end
+                end
             end
+            if #tried > 0 then Clear.TriedWhy = ("baris berdiri y=%d | %s"):format(standRow, table.concat(tried, ", ")) end
         end
     end
     -- tidak ada posisi berdiri yang bisa dicapai: tunggu & coba lagi, JANGAN naik sebelum pita habis
@@ -5796,6 +5811,7 @@ local function clearBandStep(w, s)
     task.wait(1)
     Clear.Why.nopath += 1
     Clear.Dbg = ("pita y=%d: tanpa jalan ke posisi berdiri, kelompok dilewati"):format(Y)
+        .. (Clear.TriedWhy and (" [" .. Clear.TriedWhy .. "]") or "")
     return true
 end
 
