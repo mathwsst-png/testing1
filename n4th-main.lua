@@ -4,8 +4,8 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.39-fix58"
-Session.Build = "2026-12-13-spikediag-fix58"
+Session.Version = "v6.7.40-fix59"
+Session.Build = "2026-12-13-refillanymode-fix59"
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -9408,7 +9408,6 @@ function State.refillDue()
     if not State.Running then State.RefillStatus = "menunggu Auto Farm dijalankan"; return false end
     local sel = farmBlock()
     if not sel then State.RefillStatus = "block belum dipilih"; return false end
-    if farmMode() == "Break saja" then State.RefillStatus = "mode Break saja (isi ulang mati)"; return false end
     local n, at = invCount(sel), (State.RefillAt or 20)
     local nt = type(State.RefillTiles) == "table" and #State.RefillTiles or 0
     if os.clock() < (State.RefillOffUntil or 0) then
