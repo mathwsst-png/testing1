@@ -4,10 +4,11 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix65"
-Session.Build = "2026-12-14-collectfix-fix65"
+Session.Version = "v6.7.42-fix66"
+Session.Build = "2026-12-14-refillpile-fix66"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
+    "fix66: tumpukan block di tile isi-ulang tidak lagi diambil remote oleh radius collect (sebelumnya ditolak server terus-menerus)",
     "fix65: cadangan sentuhan di mode Remote kini jalan (drop ditolak server tetap dijemput); Status menampilkan alasan collect ditolak",
     "fix64: posisi break yang ditandai dikunci persis (tile + koordinat x), grid dihitung dari titik itu, otomatis balik kalau bergeser",
     "fix63: gems (id 112) tidak pernah di-collect / dikejar; fokus block & seed",
@@ -3198,6 +3199,15 @@ end
 -- menyentuhnya (fisika game, seperti main manual). Di sini cuma cari daftar drop & hitung
 -- drop yang terambil di dekat badan (untuk status).
 -- Mode Remote (cara lama): drop di tile grid / di sekitar karakter diambil lewat fungsi ambil-drop game
+-- Tumpukan block di tile isi-ulang adalah stok: hanya diambil oleh rutinitas isi-ulang, bukan radius collect
+local function isRefillPile(d)
+    if not State.Refill or type(State.RefillTiles) ~= "table" then return false end
+    for _, t in ipairs(State.RefillTiles) do
+        if math.abs(d.x - (t.x + 0.5)) <= 1.3 and math.abs(d.y - (t.y + 0.5)) <= 1.3 then return true end
+    end
+    return false
+end
+
 function Drops.remoteTick(list, s)
     if Clear.Running and Clear.TargetId and not State.WorldBreakCollect then return end
     local offs = farmOffsets()
@@ -3227,7 +3237,7 @@ function Drops.remoteTick(list, s)
     for i = #list, 1, -1 do
         local d = list[i]
         -- Remote hanya untuk block / seed: gems (id 112) tidak diambil dari jauh
-        if d.id ~= 112 and canTry(d, now) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
+        if d.id ~= 112 and canTry(d, now) and not isRefillPile(d) and not (z and math.abs(d.x - z.x) <= 2.5 and math.abs(d.y - z.y) <= 2.5) then
             local hit = radiusArea and math.abs(d.x - cx) <= R and math.abs(d.y - cy) <= R
             if not hit and farmArea and ptx then
                 for _, tile in ipairs(targets) do
