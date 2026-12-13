@@ -4,8 +4,14 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix61"
-Session.Build = "2026-12-13-placediag-fix61"
+Session.Version = "v6.7.42-fix65"
+Session.Build = "2026-12-14-collectfix-fix65"
+-- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
+Session.Changelog = {
+    "fix65: cadangan sentuhan di mode Remote kini jalan (drop ditolak server tetap dijemput); Status menampilkan alasan collect ditolak",
+    "fix64: posisi break yang ditandai dikunci persis (tile + koordinat x), grid dihitung dari titik itu, otomatis balik kalau bergeser",
+    "fix63: gems (id 112) tidak pernah di-collect / dikejar; fokus block & seed",
+}
 G.__n4thOpus = Session
 local function alive()
     return G.__n4thOpus == Session
@@ -3128,6 +3134,9 @@ local function takeDrop(d)
 
     if not (ok and type(taken) == "number" and taken > 0) then
         State.CollectFail += 1
+        State.CollectFailInfo = ("%s x%s di (%.2f,%.2f), balasan: %s"):format(
+            tostring(itemName(d.id)), tostring(amount), tonumber(d.x) or 0, tonumber(d.y) or 0,
+            ok and tostring(taken) or ("error " .. tostring(taken)))
         d.refused = os.clock() -- tanda ditolak, sama seperti game
         d.failN = (d.failN or 0) + 1
         if State.CollectMode == "Remote" then -- mode Remote: paksa, coba lagi cepat (0.2s, 0.4s .. maks 1.5s)
@@ -3343,6 +3352,9 @@ local function forceTakeTiles(tiles, px, py, maxSec)
         if #pending == 0 then return end
         rounds += 1
         if rounds > 3 and Drops.touchAll then -- remote ditolak terus: pakai sentuhan
+            -- backoff drop yang ditolak harus dibuang dulu, kalau tidak canTry() menolak semua drop
+            -- dan sentuhan tidak berbuat apa-apa (drop tertinggal di tanah)
+            for _, d in ipairs(pending) do DropFailUntil[d.uid] = nil end
             pcall(Drops.touchAll, tiles, px, py)
             return
         end
@@ -3427,6 +3439,7 @@ local function updateStatus()
                 tostring(it.area), tostring(it.vend), tostring(it.display))
                 .. ((State.PlaceRejected or 0) > 0 and ("\nPlace DITOLAK server: " .. State.PlaceRejected .. "x, terakhir " .. tostring(State.PlaceRejectInfo)) or "")
         end)()
+        .. ((State.CollectFail or 0) > 0 and State.CollectFailInfo and ("\nCollect ditolak terakhir: " .. State.CollectFailInfo) or "")
         .. (State.BreakPos and ("\nPosisi break: (" .. State.BreakPos.x .. "," .. State.BreakPos.y .. ")") or "\nPosisi break: belum ditandai (pakai posisi saat isi ulang mulai)")
         .. ((not State.Running and State.StopReason) and ("\nBerhenti karena: " .. tostring(State.StopReason)) or "")
         .. (State.Refill and ("\nIsi ulang : " .. tostring(State.RefillStatus or "-")) or "\nIsi ulang : toggle MATI")
@@ -11661,7 +11674,7 @@ end
 safe(function()
     FarmTab:Paragraph({
         Title = "Versi " .. tostring(Session.Version),
-        Desc = "Build: " .. tostring(Session.Build),
+        Desc = "Build: " .. tostring(Session.Build) .. "\n" .. table.concat(Session.Changelog, "\n"),
     })
 end)
 safe(function()
