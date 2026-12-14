@@ -692,6 +692,7 @@ local State = {
     AutoCollect = true,           -- ambil drop di tile yang dipilih
     CollectAround = false,        -- ambil drop di sekitar karakter (radius) kapan saja
     CollectRadius = 3,            -- jari-jari collect (tile), dipakai mode Remote
+    CollectMaxDist = 4,           -- batas keras jarak collect dari karakter (tile); drop lebih jauh tidak pernah dicoba
     CollectMode = "Sentuhan",     -- "Sentuhan" (badan, seperti main manual) / "Remote" (ambil dari jauh, cara lama)
     Override = nil,               -- Pabrik memakai tile & block sendiri
     Quiet = false,                -- tanpa notifikasi (dipakai Pabrik)
@@ -1904,7 +1905,7 @@ end)() end
 Config.add("Farm", State, {
     "Mode", "PlaceMs", "BreakMs", "AfterBreakMs", "HitsOverride", "SelectedId", "Offsets",
     "CalibX", "CalibY", "AntiAfk", "MutePunch", "Visual", "LiteMode", "AutoCollect", "MultiTarget",
-    "CollectAround", "CollectRadius", "CollectMode", "FastPunch", "FastPunchHits", "FastPunchMs",
+    "CollectAround", "CollectRadius", "CollectMaxDist", "CollectMode", "FastPunch", "FastPunchHits", "FastPunchMs",
     "WorldBreakId", "WorldBreakCollect", "MinPlayersOn", "MinPlayers",
     "Refill", "RefillAt", "RefillTarget", "RefillTiles", "SeedBox", "SeedBoxAt",
 })
@@ -3117,6 +3118,20 @@ local function takeDrop(d)
     if d.armed == false and d.id ~= 112 then return false end
     local now = os.clock()
     if DropFailUntil[d.uid] and now < DropFailUntil[d.uid] then return false end
+
+    -- batas keras: hanya drop di area terdekat karakter (CollectMaxDist tile), selebihnya diabaikan
+    do
+        local maxD = tonumber(State.CollectMaxDist) or 0
+        if maxD > 0 and Refs.State then
+            local oks, ps = pcall(Refs.State)
+            if oks and type(ps) == "table" and type(ps.x) == "number" and type(d.x) == "number" and type(d.y) == "number" then
+                local pcy = ps.y - 0.475
+                if math.abs(d.x - ps.x) > maxD + 0.5 or math.abs(d.y - pcy) > maxD + 0.5 then
+                    return false -- tidak dikirim ke server, tidak dihitung sebagai gagal
+                end
+            end
+        end
+    end
 
     local amount = d.n
     if d.id ~= 112 and Refs.Inv then -- 112 = gems, tidak makan slot
@@ -11783,6 +11798,13 @@ addNumber(Box.FarmCtl, {
     Desc = "Jarak ambil drop di sekitar karakter (tile)",
     Min = 1, Max = 5, Step = 1, Default = State.CollectRadius,
     Callback = function(v) State.CollectRadius = math.floor(v) end,
+})
+
+addNumber(Box.FarmCtl, {
+    Title = "Batas jarak collect",
+    Desc = "Drop lebih jauh dari ini (tile) tidak diambil sama sekali. 0 = tanpa batas",
+    Min = 0, Max = 8, Step = 1, Default = State.CollectMaxDist,
+    Callback = function(v) State.CollectMaxDist = math.floor(v) end,
 })
 
 
