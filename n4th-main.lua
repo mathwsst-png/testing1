@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix71"
+Session.Version = "v6.7.42-fix72"
 Session.Build = "2026-12-14-fastcollect-fix71"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
@@ -3879,7 +3879,11 @@ local function farmLoop(runId)
                     if not (State.Running and alive()) then break end
                 end
                 -- drop diambil otomatis oleh collector cepat
-                if broke and State.AfterBreakMs > 0 then task.wait(State.AfterBreakMs / 1000) end
+                -- jeda setelah hancur dihitung sejak pukulan penghancur (tidak ditumpuk di atas Speed Break)
+                if broke then
+                    local extra = State.AfterBreakMs / 1000 - (os.clock() - t0)
+                    if extra > 0.005 then task.wait(extra) end
+                end
                 -- mode Remote: sapu cepat drop hasil break sekarang juga (gems + seed), tidak menunggu putaran berikutnya.
                 -- Langsung selesai kalau tidak ada drop; drop yang sudah >=3x ditolak dilewati supaya tidak menahan farm.
                 if broke and State.Running and alive() and not State.DropPause
@@ -5039,7 +5043,7 @@ end
 function Drops.waitSpawn(tiles)
     local ping = 0.1
     pcall(function() ping = LocalPlayer:GetNetworkPing() end)
-    local limit = math.clamp(0.15 + 2.5 * ping, 0.25, 0.8)
+    local limit = math.clamp(0.12 + 2.2 * ping, 0.2, 0.7)
     local newest = nil
     for _, t in ipairs(tiles) do
         local b = Drops.brokeAt[t.x .. "," .. t.y]
