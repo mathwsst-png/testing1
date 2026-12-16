@@ -4,7 +4,7 @@ for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi l
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix72"
+Session.Version = "v6.7.42-fix73"
 Session.Build = "2026-12-14-fastcollect-fix71"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
@@ -15306,28 +15306,49 @@ do (function()
     local function onWorldClosed(msg)
         if not (Rejoin.On and Rejoin.World) or Rejoin.Busy or Pabrik.Traveling then return end
         if Guard.Mode == "away" or Guard.Mode == "out" then return end -- Penjaga yang keluar
+        -- aktivitas hanya dilanjutkan kalau catatannya masih baru; tanpa aktivitas pun tetap masuk lagi
         local saved = Rejoin.Last
-        if not saved or saved.world == "" or os.clock() - Rejoin.LastAt > 10 then return end
+        if saved and (saved.world == "" or os.clock() - Rejoin.LastAt > 10) then saved = nil end
+        local world = saved and saved.world or Rejoin.LastWorld or ""
+        if world == "" then return end
         Rejoin.Busy = true
         task.spawn(function()
             Guard.stopAll()
             local text = tostring(msg or ""):gsub("`.", "")
-            Rejoin.Status = "Terlempar dari " .. saved.world .. ". Masuk lagi..."
-            Hook.send("rejoin", "Terlempar dari world " .. saved.world .. (text ~= "" and (" (" .. text .. ")") or ""))
-            task.wait(Rejoin.DelaySec + 1.5) -- tunggu animasi pintu selesai
-            for try = 1, 3 do
-                if not (alive() and Rejoin.On) then break end
-                local ok, err = Guard.enterWorld(saved.world)
-                if ok then
-                    task.wait(1.5)
-                    resume(saved, "Masuk lagi")
+            Rejoin.Status = "Terlempar dari " .. world .. ". Masuk lagi..."
+            Hook.send("rejoin", "Terlempar dari world " .. world .. (text ~= "" and (" (" .. text .. ")") or ""))
+            task.wait(2.5) -- tunggu animasi pintu selesai
+            for try = 1, 30 do
+                if not (alive() and Rejoin.On and Rejoin.World) then break end
+                local now = Guard.worldName()
+                if now ~= "" and now ~= world then -- sudah masuk world lain sendiri: berhenti
                     Rejoin.Busy = false
                     return
                 end
-                Rejoin.Status = ("Gagal masuk (%d/3): %s"):format(try, tostring(err))
-                task.wait(10)
+                local ok, err, hopping = Guard.enterWorld(world)
+                if hopping and Rejoin.prepareHop then
+                    -- game memindahkan server: script pasti dimuat ulang, siapkan lanjutannya
+                    Rejoin.prepareHop(saved)
+                    Rejoin.Status = "Pindah server ke " .. world .. "..."
+                    task.wait(20)
+                end
+                if ok then
+                    task.wait(1.5)
+                    if saved then
+                        resume(saved, "Masuk lagi")
+                    else
+                        Guard.afterEnter()
+                        Rejoin.Count += 1
+                        Rejoin.Status = "Masuk lagi ke " .. world .. " berhasil"
+                        Hook.send("rejoin", Rejoin.Status)
+                    end
+                    Rejoin.Busy = false
+                    return
+                end
+                Rejoin.Status = ("Gagal masuk (%d/30): %s"):format(try, tostring(err))
+                task.wait(math.min(2 + try, 10))
             end
-            Rejoin.Status = "Gagal masuk lagi ke " .. saved.world
+            Rejoin.Status = "Gagal masuk lagi ke " .. world
             notify("Auto Reconnect", Rejoin.Status, 5)
             Hook.send("rejoin", Rejoin.Status)
             Rejoin.Busy = false
@@ -15456,6 +15477,18 @@ do (function()
             return pcall(q, ("loadstring(game:HttpGet(%q))()"):format(url))
         end
         return false
+    end
+
+    function Rejoin.prepareHop(saved)
+        if canFile and saved then
+            local data = {
+                world = saved.world, farm = saved.farm, clear = saved.clear, farmer = saved.farmer,
+                clearTarget = saved.clearTarget, pabrik = saved.pabrik, build = saved.build,
+                tx = saved.tx, ty = saved.ty, at = os.time(),
+            }
+            pcall(function() writefile(PENDING, HttpService:JSONEncode(data)) end)
+        end
+        if not Rejoin.hopQueued then Rejoin.hopQueued = queueScript() end
     end
 
     local function onDisconnect(msg)
