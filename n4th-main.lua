@@ -1,13 +1,19 @@
 local G = (getgenv and getgenv()) or _G
+do -- fix74: salinan lain yang baru mulai (< 15 dtk) dan belum selesai boot dibiarkan selesai
+    local prev = G.__n4thOpus
+    if type(prev) == "table" and not prev.Ready and prev.StartedAt and os.clock() - prev.StartedAt < 15 then return end
+end
 for _, key in ipairs({ "__n4thOpus", "__GTFarm" }) do -- __GTFarm = nama versi lama
     if G[key] and G[key].Cleanup then pcall(G[key].Cleanup) end
     G[key] = nil
 end
 local Session = {}
-Session.Version = "v6.7.42-fix73"
-Session.Build = "2026-12-14-fastcollect-fix71"
+Session.StartedAt = os.clock()
+Session.Version = "v6.7.42-fix74"
+Session.Build = "2026-12-18-reconnect-fix74"
 -- Catatan update (ditampilkan di menu Farm). Tiap perubahan: naikkan Version & Build, tambah baris di paling atas.
 Session.Changelog = {
+    "fix74: Auto Reconnect aktif bawaan; script dijalankan ulang otomatis setelah disconnect/teleport (tunggu game siap, unduh ulang, cadangan salinan lokal); catatan aktivitas disimpan terus; Anti AFK punya cadangan",
     "fix71: ambil drop (gems+seed) lebih cepat di mode Remote: tidak menunggu gems 0.6s/tile, dan drop diambil langsung setelah tiap block pecah",
     "fix70: Status diringkas jadi beberapa baris pendek; ditambah penghitung pukulan yang diduga ditolak server (akses lock)",
     "fix69: logika collect dikembalikan ke awal (gems ikut diambil lagi); penguncian posisi break (fix64) & info Status tetap",
@@ -11214,12 +11220,24 @@ end))
 ---------------------------------------------------------------------
 -- ANTI AFK
 ---------------------------------------------------------------------
-table.insert(Connections, LocalPlayer.Idled:Connect(function()
-    if State.AntiAfk and alive() then
+Session.AFK = { last = os.clock(), count = 0 }
+function Session.afkPoke()
+    pcall(function()
         VirtualUser:CaptureController()
         VirtualUser:ClickButton2(Vector2.new())
-    end
+    end)
+    Session.AFK.last = os.clock()
+    Session.AFK.count += 1
+end
+table.insert(Connections, LocalPlayer.Idled:Connect(function()
+    if State.AntiAfk and alive() then Session.afkPoke() end
 end))
+task.spawn(function() -- cadangan kalau Idled tidak pernah menyala di executor ini
+    while alive() do
+        task.wait(30)
+        if State.AntiAfk and os.clock() - Session.AFK.last > 240 then Session.afkPoke() end
+    end
+end)
 
 ---------------------------------------------------------------------
 -- GUI TAMBAHAN: Grid Tile 5x5 + tombol Fly ▲/▼
@@ -15254,12 +15272,13 @@ end)() end
 --     Supaya script jalan lagi setelah teleport: isi URL script (queue_on_teleport)
 --     atau taruh script di folder autoexec executor.
 local Rejoin = {
-    On = false,
+    On = true,
+    Auto2 = false,      -- penanda: config lama dimigrasi ke bawaan "aktif" sekali
     World = true,       -- masuk lagi kalau terlempar dari world
     Server = true,      -- rejoin kalau disconnect dari server
     DelaySec = 5,
     ScriptUrl = "https://raw.githubusercontent.com/mathwsst-png/testing1/refs/heads/main/n4th-main.lua",
-    Keep = false,       -- selalu kembali ke world tujuan kalau berada di luar world
+    Keep = true,        -- selalu kembali ke world tujuan kalau berada di luar world
     Target = "",        -- world tujuan (kosong = world terakhir)
     LastWorld = "",     -- world terakhir yang dimasuki
     Last = nil,         -- catatan aktivitas terakhir
@@ -15276,6 +15295,20 @@ do (function()
     local canFile = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
     local PENDING = "n4thOpus/rejoin_" .. tostring(LocalPlayer.UserId) .. ".json"
 
+    function Rejoin.savePending(saved)
+        if not canFile or type(saved) ~= "table" then return end
+        if type(isfolder) == "function" and type(makefolder) == "function" then
+            local okF, has = pcall(isfolder, "n4thOpus")
+            if okF and not has then pcall(makefolder, "n4thOpus") end
+        end
+        local data = {
+            world = saved.world, farm = saved.farm, clear = saved.clear, farmer = saved.farmer,
+            clearTarget = saved.clearTarget, pabrik = saved.pabrik, build = saved.build,
+            tx = saved.tx, ty = saved.ty, at = os.time(),
+        }
+        if pcall(function() writefile(PENDING, HttpService:JSONEncode(data)) end) then Rejoin.PendingWritten = true end
+    end
+
     -- catat aktivitas selagi masih jalan
     task.spawn(function()
         while alive() do
@@ -15288,6 +15321,16 @@ do (function()
             elseif now - Rejoin.LastAt > 3 and Guard.Mode == "idle" and wn ~= "" then
                 -- masih di world tapi aktivitas dihentikan sendiri: jangan dilanjutkan
                 Rejoin.Last = nil
+            end
+            -- fix74: catatan ikut disimpan ke file tiap 5 dtk, jadi tetap ada walau koneksi putus mendadak
+            if Rejoin.Last and Rejoin.On then
+                if now - (Rejoin.PendingAt or 0) >= 5 then
+                    Rejoin.PendingAt = now
+                    pcall(Rejoin.savePending, Rejoin.Last)
+                end
+            elseif Rejoin.PendingWritten and not Rejoin.Last and Guard.Mode == "idle" and wn ~= "" then
+                Rejoin.PendingWritten = false -- dihentikan sendiri: jangan dilanjutkan setelah rejoin
+                if type(delfile) == "function" then pcall(delfile, PENDING) end
             end
             task.wait(2)
         end
@@ -15470,24 +15513,66 @@ do (function()
     end)
 
     -- ===== disconnect dari server =====
+    -- Dijalankan di place baru: tunggu game siap, unduh ulang (6x), kalau gagal pakai salinan lokal, catat ke boot log.
+    local COPY = "n4thOpus/main_copy.lua"
+    local QUEUE_CODE = [==[
+local URL, COPY = "__URL__", "__COPY__"
+local L = {}
+local function log(m)
+    L[#L + 1] = os.date("%H:%M:%S") .. " " .. tostring(m)
+    pcall(writefile, "n4thOpus/boot.log", table.concat(L, "\n"))
+end
+repeat task.wait() until game:IsLoaded()
+log("antrian jalan, menunggu 2 dtk")
+task.wait(2)
+local src
+for i = 1, 6 do
+    local ok, r = pcall(function() return game:HttpGet(URL) end)
+    if ok and type(r) == "string" and #r > 1000 then src = r break end
+    log("unduh gagal #" .. i .. ": " .. tostring(r):sub(1, 60))
+    task.wait(2)
+end
+if not src and type(isfile) == "function" and isfile(COPY) then
+    local ok, r = pcall(readfile, COPY)
+    if ok and type(r) == "string" and #r > 1000 then src = r log("pakai salinan lokal") end
+end
+if not src then log("tidak ada sumber script") return end
+local f, e = (loadstring or load)(src)
+if not f then log("compile gagal: " .. tostring(e):sub(1, 80)) return end
+log("menjalankan script")
+local ok, err = pcall(f)
+if not ok then log("error: " .. tostring(err):sub(1, 80)) end
+]==]
+
     local function queueScript()
+        if Rejoin.hopQueued then return true end
         local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
         local url = tostring(Rejoin.ScriptUrl or "")
-        if type(q) == "function" and string.sub(url, 1, 8) == "https://" then
-            return pcall(q, ("loadstring(game:HttpGet(%q))()"):format(url))
-        end
-        return false
+        if type(q) ~= "function" or string.sub(url, 1, 8) ~= "https://" then return false end
+        local code = QUEUE_CODE:gsub("__URL__", function() return url end):gsub("__COPY__", function() return COPY end)
+        local ok = pcall(q, code)
+        if ok then Rejoin.hopQueued = true end
+        return ok
     end
 
-    function Rejoin.prepareHop(saved)
-        if canFile and saved then
-            local data = {
-                world = saved.world, farm = saved.farm, clear = saved.clear, farmer = saved.farmer,
-                clearTarget = saved.clearTarget, pabrik = saved.pabrik, build = saved.build,
-                tx = saved.tx, ty = saved.ty, at = os.time(),
-            }
-            pcall(function() writefile(PENDING, HttpService:JSONEncode(data)) end)
+    -- fix74: dipasang sejak awal (bukan baru saat disconnect), plus salinan lokal sebagai cadangan unduhan
+    task.spawn(function()
+        task.wait(5)
+        if alive() and Rejoin.On then queueScript() end
+        task.wait(15)
+        if not alive() or not canFile then return end
+        local okH, body = pcall(function() return game:HttpGet(tostring(Rejoin.ScriptUrl or "")) end)
+        if okH and type(body) == "string" and #body > 1000 then
+            if type(isfolder) == "function" and type(makefolder) == "function" then
+                local okF, has = pcall(isfolder, "n4thOpus")
+                if okF and not has then pcall(makefolder, "n4thOpus") end
+            end
+            pcall(writefile, COPY, body)
         end
+    end)
+
+    function Rejoin.prepareHop(saved)
+        Rejoin.savePending(saved)
         if not Rejoin.hopQueued then Rejoin.hopQueued = queueScript() end
     end
 
@@ -15496,15 +15581,7 @@ do (function()
         Rejoin.Leaving = true
         local saved = Rejoin.Last or (Guard.anyRunning() and Guard.snapshot()) or nil
         local world = saved and saved.world or Guard.worldName()
-        if canFile and saved then
-            local data = {
-                world = saved.world, farm = saved.farm, clear = saved.clear, farmer = saved.farmer,
-                clearTarget = saved.clearTarget,
-                pabrik = saved.pabrik, build = saved.build,
-                tx = saved.tx, ty = saved.ty, at = os.time(),
-            }
-            pcall(function() writefile(PENDING, HttpService:JSONEncode(data)) end)
-        end
+        Rejoin.savePending(saved)
         local queued = queueScript()
         Rejoin.Status = "Disconnect: rejoin..." .. (queued and "" or " (script tidak di-queue)")
         Hook.send("rejoin", "Disconnect dari server (" .. tostring(msg) .. "). Rejoin ke " .. (world ~= "" and world or "game"))
@@ -15535,13 +15612,13 @@ do (function()
         if not okR or type(raw) ~= "string" then return end
         local okD, saved = pcall(HttpService.JSONDecode, HttpService, raw)
         if not okD or type(saved) ~= "table" or type(saved.world) ~= "string" or saved.world == "" then return end
-        if os.time() - (tonumber(saved.at) or 0) > 15 * 60 then return end -- terlalu lama
+        if os.time() - (tonumber(saved.at) or 0) > 3 * 3600 then return end -- terlalu lama (3 jam)
         Rejoin.Busy = true
         Rejoin.Status = "Rejoin: menunggu masuk " .. saved.world
         -- tunggu game masuk world (lewat data teleport); kalau tidak, masuk sendiri
         local t0 = os.clock()
         local tried = false
-        while alive() and os.clock() - t0 < 60 do
+        while alive() and os.clock() - t0 < 90 do
             if Refs.World and Guard.worldName() == saved.world and Auto.here() then break end
             if not Refs.World then pcall(reconnectFn) end
             if Refs.World and not tried and os.clock() - t0 > 12 then
@@ -15562,7 +15639,11 @@ do (function()
     end
 end)() end
 
-Config.add("Reconnect", Rejoin, { "On", "World", "Server", "DelaySec", "ScriptUrl", "Keep", "Target" })
+Config.add("Reconnect", Rejoin, { "On", "World", "Server", "DelaySec", "ScriptUrl", "Keep", "Target", "Auto2" })
+if not Rejoin.Auto2 then -- fix74: sekali saja, nyalakan semua (setelah itu pilihan kamu dihormati)
+    Rejoin.Auto2 = true
+    Rejoin.On, Rejoin.World, Rejoin.Server, Rejoin.Keep = true, true, true, true
+end
 -- config lama menyimpan URL bawaan sebelumnya: pindahkan ke repo sendiri (URL lain yang diisi manual dibiarkan)
 if type(Rejoin.ScriptUrl) ~= "string" or Rejoin.ScriptUrl == "" or Rejoin.ScriptUrl:find("ZennJxD/n4th", 1, true) then
     Rejoin.ScriptUrl = Session.UpdateUrl
